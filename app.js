@@ -126,6 +126,7 @@ const teamOf = (id) => (names[id] ? names[id].team : '');
 
 function onState(m) {
   lastState = Date.now();
+  if (!geo.origin && Array.isArray(m.geo) && m.geo.length === 2) geo.origin = m.geo;
   players = Array.isArray(m.players) ? m.players : [];
   const seen = new Set();
   let red = 0, blue = 0;
@@ -168,8 +169,8 @@ function setCalib(c) { calib = c; world.position.set(c.x, 0, c.z); world.rotatio
 // Start pad marker at the shared origin (should sit on the real pad)
 (() => {
   const m = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.38, 40), m); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.01; world.add(ring);
-  const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.25, 3), m); arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, 0.02, -0.55); world.add(arrow);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.38, 40), m); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.01; ring.visible = false; world.add(ring); // no pad any more
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.25, 3), m); arrow.rotation.x = -Math.PI / 2; arrow.position.set(0, 0.02, -0.55); arrow.visible = false; world.add(arrow);
 })();
 const grid = new THREE.GridHelper(30, 30, 0x334, 0x223); grid.visible = false; world.add(grid);
 
@@ -247,7 +248,7 @@ const buzz = (ms) => { try { navigator.vibrate && navigator.vibrate(ms); } catch
 const fwdV = new THREE.Vector3(), tmp = new THREE.Vector3();
 let dragYaw = 0, dragPitch = 0, devQ = null, yawOffset = 0, gotOrientation = false;
 let xrStartedAt = 0, spot = { f: 3, r: 0 };
-// Two-point floor calibration (Android AR): tap the pad centre, then marker B ~3 m in front of it.
+// (Legacy two-point floor calibration; no longer used: calibration is automatic from GPS + compass.)
 let hitSrc = null, calStep = 0, calA = null;
 const reticle = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.16, 32), new THREE.MeshBasicMaterial({ color: 0xffd23f, side: THREE.DoubleSide }));
 reticle.rotation.x = -Math.PI / 2; reticle.visible = false; scene.add(reticle);
@@ -265,6 +266,87 @@ addEventListener('deviceorientation', (e) => {
 });
 const yawOfQ = (q) => { fwdV.set(0, 0, -1).applyQuaternion(q); return Math.atan2(-fwdV.x, -fwdV.z); };
 
+// ------------------------------------------------------------------ automatic calibration: GPS + compass
+// Shared map = metres east (+X) and north (-Z) of the host's first GPS fix; yaw 0 = facing north.
+// The compass gives every phone the same north; GPS gives every phone a position on the map;
+// AR tracking (Android) carries you smoothly between GPS updates.
+let compassYaw = null, compassAt = 0, absQ = null;
+const wrapA = (a) => ((a % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+// Android Chrome: orientation relative to true north
+addEventListener('deviceorientationabsolute', (e) => {
+  if (e.alpha == null) return;
+  const d2r = Math.PI / 180, orient = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * d2r;
+  eul.set(e.beta * d2r, e.alpha * d2r, -e.gamma * d2r, 'YXZ');
+  absQ = absQ || new THREE.Quaternion();
+  absQ.setFromEuler(eul).multiply(q1).multiply(q0.setFromAxisAngle(zee, -orient));
+  compassYaw = yawOfQ(absQ); compassAt = performance.now();
+});
+// iPhone: Safari gives the compass heading on the normal orientation event
+addEventListener('deviceorientation', (e) => {
+  if (e.webkitCompassHeading == null || absQ) return;
+  compassYaw = -e.webkitCompassHeading * Math.PI / 180; compassAt = performance.now();
+});
+const geo = { fix: null, origin: null, err: '', watch: null, pairs: [], pos: new THREE.Vector3(0, EYE, 0) };
+function startGeo() {
+  if (geo.watch !== null || !navigator.geolocation) { if (!navigator.geolocation) geo.err = 'This browser has no location access'; return; }
+  geo.watch = navigator.geolocation.watchPosition((p) => {
+    geo.fix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: Math.max(2, p.coords.accuracy || 50) };
+    geo.err = '';
+    if (isHost && !geo.origin && geo.fix.acc <= 50) { geo.origin = [geo.fix.lat, geo.fix.lon]; game.geo0 = geo.origin; }
+    if (mode === 'xr' && geo.origin && geo.fix.acc <= 30) {
+      const g = enu(geo.fix.lat, geo.fix.lon);
+      geo.pairs.push({ a: [camera.position.x, camera.position.z], g, acc: geo.fix.acc });
+      if (geo.pairs.length > 25) geo.pairs.shift();
+    }
+  }, (e) => { geo.err = e.code === 1 ? 'Location is blocked: allow precise location for this site in the browser settings' : 'Location error: ' + e.message; },
+  { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+}
+// lat/lon -> shared map metres (three.js frame: +X east, -Z north)
+function enu(lat, lon) {
+  const o = geo.origin, n = (lat - o[0]) * 110540, e = (lon - o[1]) * 111320 * Math.cos(o[0] * Math.PI / 180);
+  return [e, -n];
+}
+const autoCal = { sx: 0, sz: 0, n: 0, yaw: null };
+let geoSentAt = 0;
+// Android AR: align this phone's AR space to the shared map, refining all game long.
+function xrAutoCalibrate() {
+  fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  if (compassYaw !== null && performance.now() - compassAt < 400 && Math.abs(fwdV.y) < 0.7) {
+    const v = Math.atan2(-fwdV.x, -fwdV.z) - compassYaw; // AR yaw minus true-north yaw
+    const k = autoCal.n < 40 ? 0.15 : 0.01; autoCal.n++;
+    autoCal.sx += (Math.cos(v) - autoCal.sx) * k; autoCal.sz += (Math.sin(v) - autoCal.sz) * k;
+    autoCal.yaw = Math.atan2(autoCal.sz, autoCal.sx);
+  }
+  if (autoCal.yaw === null || !geo.origin || !geo.pairs.length) return;
+  // Where the map origin sits in AR space: average over GPS fixes, weighted by GPS accuracy.
+  const c = Math.cos(autoCal.yaw), s = Math.sin(autoCal.yaw);
+  let wx = 0, wz = 0, ws = 0;
+  for (const p of geo.pairs) {
+    const w = 1 / (p.acc * p.acc), gx = p.g[0] * c + p.g[1] * s, gz = -p.g[0] * s + p.g[1] * c;
+    wx += (p.a[0] - gx) * w; wz += (p.a[1] - gz) * w; ws += w;
+  }
+  setCalib({ x: wx / ws, z: wz / ws, yaw: autoCal.yaw });
+  if (!calibrated && autoCal.n >= 20) { calibrated = true; toast('Located. Go!', 1500); buzz(60); }
+}
+// Camera mode (iPhone and phones without AR): position straight from GPS, direction from the compass.
+function camAutoCalibrate() {
+  if (geo.origin && geo.fix) {
+    const g = enu(geo.fix.lat, geo.fix.lon);
+    geo.pos.x += (g[0] - geo.pos.x) * 0.05; geo.pos.z += (g[1] - geo.pos.z) * 0.05;
+    if (!calibrated && compassYaw !== null) { geo.pos.set(g[0], EYE, g[1]); calibrated = true; toast('Located. Go!', 1500); buzz(60); }
+  }
+  if (devQ && !absQ && compassYaw !== null && performance.now() - compassAt < 1000) {
+    yawOffset += wrapA(compassYaw - yawOfQ(devQ) - yawOffset) * 0.05; // iPhone: steer gyro yaw to the compass
+  }
+}
+function geoStatus() {
+  if (geo.err) return geo.err;
+  if (!geo.fix) return 'Getting your GPS location… (works best outdoors)';
+  if (!geo.origin) return isHost ? 'Getting a good GPS fix…' : "Waiting for the host's GPS location…";
+  if (compassYaw === null) return 'Waiting for the compass… wave the phone in a figure 8';
+  return `Locating you… GPS ±${Math.round(geo.fix.acc)} m`;
+}
+
 function updatePose(frame) {
   if (mode === 'xr') {
     const ref = renderer.xr.getReferenceSpace();
@@ -272,14 +354,17 @@ function updatePose(frame) {
     if (!pose) return false;
     const p = pose.transform.position, o = pose.transform.orientation;
     camera.position.set(p.x, p.y, p.z); camera.quaternion.set(o.x, o.y, o.z, o.w);
+    if (!solo) xrAutoCalibrate();
     if (calStep && hitSrc) {
       const r = frame.getHitTestResults(hitSrc), hp = r.length && r[0].getPose(ref);
       reticle.visible = !!hp;
       if (hp) reticle.position.set(hp.transform.position.x, hp.transform.position.y, hp.transform.position.z);
     } else reticle.visible = false;
   } else {
-    camera.position.set(spot.r, EYE, -spot.f);
-    if (devQ && mode === 'cam') { qYaw.setFromAxisAngle(UP, yawOffset); camera.quaternion.copy(qYaw).multiply(devQ); }
+    if (mode === 'cam' && !solo) { camAutoCalibrate(); camera.position.copy(geo.pos); }
+    else camera.position.set(spot.r, EYE, -spot.f);
+    if (mode === 'cam' && absQ) camera.quaternion.copy(absQ);
+    else if (devQ && mode === 'cam') { qYaw.setFromAxisAngle(UP, yawOffset); camera.quaternion.copy(qYaw).multiply(devQ); }
     else camera.quaternion.setFromEuler(eul.set(dragPitch, dragYaw, 0, 'YXZ'));
   }
   camera.updateMatrixWorld(true);
@@ -304,8 +389,8 @@ function calibrateXR() { // fallback when the phone has no floor hit-test
   toast('Calibrated. Go!', 1500);
 }
 function realign() {
-  if (mode === 'xr') { if (hitSrc) { calStep = 1; calibrated = false; markA.visible = false; } else calibrateXR(); return; }
-  if (mode === 'cam' && devQ) { yawOffset = -yawOfQ(devQ); toast('Aligned to the pad direction', 1500); return; }
+  if (mode === 'xr') { autoCal.n = 0; geo.pairs.length = 0; toast('Re-locating…', 1500); return; } // start averaging afresh
+  if (mode === 'cam') { if (!solo) { calibrated = false; toast('Re-locating…', 1500); } return; } // snaps to the next GPS fix
   dragYaw = 0; dragPitch = 0;
 }
 function sharedPose() {
@@ -403,7 +488,7 @@ async function enterRoom(code, host) {
   try { history.replaceState(null, '', '?room=' + room + (params.has('local') ? '&local' : '')); } catch (e) {}
   $('roomShow').textContent = room; $('roomTag').textContent = 'Room ' + room;
   show('lobby', false); show('setup', true);
-  show('setupAR', mode === 'xr'); show('setupCam', mode !== 'xr');
+  show('setupAR', mode !== 'preview'); show('setupCam', mode === 'preview');
   $('startBtn').textContent = mode === 'xr' ? 'START AR' : 'START';
   // say hello until the host answers, then keep the clock in sync
   const hello = () => { if (!welcomed) up({ type: 'hello', name: myName, team: myTeam, mode }); };
@@ -445,8 +530,8 @@ async function startPlaying() {
       session.addEventListener('end', () => { if (playing) leave(); });
       xrStartedAt = performance.now(); calibrated = false;
       if (solo) { setCalib({ x: 0, z: 0, yaw: 0 }); calibrated = true; beginPlay('Drones incoming! Tap the screen or hold FIRE'); return; }
-      if (hitSrc) calStep = 1; else setTimeout(() => { if (!calibrated) calibrateXR(); }, 2000);
-      beginPlay('');
+      startGeo();
+      beginPlay('Allow precise location if asked. Locating you…');
       loadDetector();
     } catch (e) { show('hud', false); if (solo) { show('lobby', true); $('lobbyErr').textContent = 'Could not start AR: ' + e.message; return; } $('setupErr').textContent = 'Could not start AR: ' + e.message + '. You can tick "Test without camera" in the lobby, or use camera mode.'; }
     return;
@@ -460,12 +545,14 @@ async function startPlaying() {
       const v = $('cam'); v.srcObject = stream; show('cam', true); await v.play().catch(() => {});
       if (!solo) loadDetector();
     } catch (e) { $('setupErr').textContent = 'Camera blocked (' + e.message + '). Playing without the camera view.'; }
-    setTimeout(() => { if (devQ) yawOffset = -yawOfQ(devQ); else toast('No motion sensor access: drag to aim', 2500); }, 400);
+    setTimeout(() => { if (!devQ && !absQ) toast('No motion sensor access: drag to aim', 2500); }, 600);
+    if (!solo) startGeo();
   } else {
     scene.background = new THREE.Color(0x0b0d14); grid.visible = true;
   }
-  setCalib({ x: 0, z: 0, yaw: 0 }); calibrated = true;
-  beginPlay(solo ? 'Drones incoming! Hold FIRE or tap the screen' : '');
+  setCalib({ x: 0, z: 0, yaw: 0 });
+  calibrated = solo || mode === 'preview'; // camera mode calibrates itself once GPS + compass are in
+  beginPlay(solo ? 'Drones incoming! Hold FIRE or tap the screen' : calibrated ? '' : 'Allow location and motion if asked. Locating you…');
 }
 
 function beginPlay(status) {
@@ -757,12 +844,16 @@ renderer.setAnimationLoop((t, frame) => {
     if (det.ready && calibrated && now - det.last > 0.16) { det.last = now; runDetection(frame); }
     if (fireHeld) fire();
     if (solo) tickDrones(now, dt);
+    if (isHost && game && !geo.origin && game.geo0) geo.origin = game.geo0; // origin may come from another player's GPS
+    // No map origin yet (e.g. the host has no GPS): offer my fix to the host.
+    if (!solo && !isHost && welcomed && !geo.origin && geo.fix && geo.fix.acc <= 50 && now - geoSentAt > 2) { geoSentAt = now; up({ type: 'geo', lat: geo.fix.lat, lon: geo.fix.lon, acc: geo.fix.acc }); }
     if (reloadEnd && reloadEnd <= now) { reloadEnd = 0; ammo = rules.magSize; }
     // status line
     let st = '';
     if (calStep === 1) st = 'Step 1 of 2: put the yellow ring on the CENTRE of the START PAD, then tap the screen';
     else if (calStep === 2) st = 'Step 2 of 2: now put the ring on marker B (the X about 3 m in front of the pad) and tap';
-    else if (!calibrated) st = 'Hold still… calibrating';
+    else if (!calibrated) st = geoStatus();
+    else if (!solo && mode !== 'preview' && geo.fix && geo.fix.acc > 15) st = `Weak GPS (±${Math.round(geo.fix.acc)} m): move into the open`;
     else if (solo && now < droneTipUntil) st = 'Drones incoming! Tap the screen or hold FIRE';
     else if (!solo && !isHost && Date.now() - lastState > 5000) st = 'Waiting for the host…';
     $('status').textContent = st;
@@ -796,5 +887,5 @@ renderer.setAnimationLoop((t, frame) => {
 });
 
 // test hook (used only by automated checks)
-window.__arlt = { get state() { return { playing, calibrated, welcomed, isHost, hp, ammo, alive, players: players.map((p) => ({ n: p.name, hp: p.hp, alive: p.alive, k: p.kills, tracked: p.tracked })) }; }, setDrag(y, p) { dragYaw = y; dragPitch = p; }, setSpot(f, r) { spot.f = f; spot.r = r; }, drones() { return { cam: [camera.position.x, camera.position.y, camera.position.z], list: drones.map((d) => [d.g.position.x, d.g.position.y, d.g.position.z, d.hp]), down: dronesDown }; } };
+window.__arlt = { get geo() { return { fix: geo.fix, origin: geo.origin, compass: compassYaw, pos: [camera.position.x, camera.position.z] }; }, get state() { return { playing, calibrated, welcomed, isHost, hp, ammo, alive, players: players.map((p) => ({ n: p.name, hp: p.hp, alive: p.alive, k: p.kills, tracked: p.tracked })) }; }, setDrag(y, p) { dragYaw = y; dragPitch = p; }, setSpot(f, r) { spot.f = f; spot.r = r; }, drones() { return { cam: [camera.position.x, camera.position.y, camera.position.z], list: drones.map((d) => [d.g.position.x, d.g.position.y, d.g.position.z, d.hp]), down: dronesDown }; } };
 })();
