@@ -228,11 +228,11 @@ function renderRoom() {
   show('teamPick', st.mode === 'team');
   const me = st.players.find((p) => p.id === myId);
   if (me) { $('tRed').setAttribute('aria-pressed', String(me.team === 'red')); $('tBlue').setAttribute('aria-pressed', String(me.team === 'blue')); }
-  $('squad').innerHTML = st.players.map((p) => `<div class="pc" style="--c:${colorOf(p.id)}"><div class="av">${esc(p.name.slice(0, 1).toUpperCase())}</div><div><b>${esc(p.name)}${p.id === myId ? ' (you)' : ''}</b><br><small>${p.id === st.host ? 'Host' : 'Ready'}${st.mode === 'team' ? ' · ' + p.team + ' team' : ''}${p.gps ? ' · GPS ✓' : ''}${p.h !== null ? ' · compass ✓' : ''}</small></div>${p.id === myId ? `<small>${p.scanned ? 'scanned ✓' : 'not scanned'}</small>` : `<button class="scanBtn ${p.scanned ? 'done' : ''}" type="button" data-scan="${esc(p.id)}">${p.scanned ? 'RESCAN ✓' : 'SCAN'}</button>`}</div>`).join('');
-  const enough = st.players.length >= 2, unscanned = st.players.filter((p) => !p.scanned).map((p) => p.name);
+  $('squad').innerHTML = st.players.map((p) => `<div class="pc" style="--c:${colorOf(p.id)}"><div class="av">${esc(p.name.slice(0, 1).toUpperCase())}</div><div><b>${esc(p.name)}${p.id === myId ? ' (you)' : ''}</b><br><small>${p.id === st.host ? 'Host' : 'Ready'}${st.mode === 'team' ? ' · ' + p.team + ' team' : ''}${p.gps ? ' · GPS ✓' : ''}${p.h !== null ? ' · compass ✓' : ''}</small></div>${p.id === myId ? `<small>${p.scanned ? 'scanned ✓' : 'not scanned'}</small>` : `<button class="scanBtn ${p.scanned ? 'done' : ''}" type="button" data-scan="${esc(p.id)}">${p.scanned ? 'SCANNED ✓' : 'SCAN (optional)'}</button>`}</div>`).join('');
+  const enough = st.players.length >= 2;
   $('startBtn').classList.toggle('hide', !isHost);
-  $('startBtn').disabled = !enough || unscanned.length > 0;
-  $('roomHint').textContent = !enough ? 'Waiting for at least one more player…' : unscanned.length ? 'Scan first: ' + unscanned.join(', ') : isHost ? 'Everyone scanned. Start the match!' : 'Waiting for the host to start…';
+  $('startBtn').disabled = !enough;
+  $('roomHint').textContent = !enough ? 'Waiting for at least one more player…' : isHost ? 'Everyone in? Start the match!' : 'Waiting for the host to start…';
 }
 $('squad').addEventListener('click', (e) => { const b = e.target.closest('[data-scan]'); if (b) startScan(b.dataset.scan); });
 
@@ -484,9 +484,10 @@ function drawBoxes(lockOn) {
     el.style.display = 'block'; el.style.left = b.x0 + 'px'; el.style.top = b.y0 + 'px'; el.style.width = (b.x1 - b.x0) + 'px'; el.style.height = (b.y1 - b.y0) + 'px';
     const under = cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1;
     if (!el.firstChild) el.appendChild(document.createElement('b'));
+    const scans = Object.keys(sigs).length > 0;
     const known = under && ident.ok && performance.now() - ident.at < 500, enemy = known && isEnemyId(ident.id);
-    el.classList.toggle('lock', lockOn && enemy); el.classList.toggle('np', under && !known);
-    el.firstChild.textContent = under ? (known ? nameOf(ident.id) + (enemy ? '' : ' · TEAM') : 'NOT A PLAYER') : '';
+    el.classList.toggle('lock', under && (scans ? enemy : lockOn)); el.classList.toggle('np', under && scans && !known);
+    el.firstChild.textContent = under ? (known ? nameOf(ident.id) + (enemy ? '' : ' · TEAM') : scans ? 'NOT A PLAYER' : 'TARGET') : '';
     el.firstChild.style.display = under ? '' : 'none';
   });
   $('cross').classList.toggle('on', lockOn);
@@ -508,7 +509,7 @@ function fire() {
   fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
   let end = 14;
   if (solo) end = shootDrones(camera.position, fwdV, w.dmg);
-  else up({ type: 'fire', w: weapon, target: targetNow() }); // only the player the camera recognised can be hit
+  else { const h = heading(); up({ type: 'fire', w: weapon, person: personInCross(), h: h === null ? undefined : Math.round(h * 10) / 10, target: targetNow() }); } // the host checks aim + receiver
   tracer(muzzle.getWorldPosition(new THREE.Vector3()), camera.position.clone().addScaledVector(fwdV, end), weapon === 'rail' ? 0xff2d6f : 0x19e6ff, weapon === 'rail' ? 0.032 : 0.018);
   if (ammo[weapon] === 0) reload();
 }
@@ -705,7 +706,8 @@ renderer.setAnimationLoop(() => {
     if (b) { const r = recognise(b); ident = { id: r.id, ok: r.ok, at: nowMs }; } else ident = { id: '', ok: false, at: nowMs };
   }
   const tgt = !solo && phase === 'play' ? targetNow() : '';
-  const lock = !!tgt && isEnemyId(tgt);
+  const anyScans = Object.keys(sigs).length > 0;
+  const lock = !solo && phase === 'play' && (tgt ? isEnemyId(tgt) : !anyScans && personInCross());
   drawBoxes(lock);
   const w = W[weapon], rl = reloadEnd[weapon] > now;
   $('wName').textContent = w.name + (rl ? ' · reloading' : '');
@@ -714,7 +716,7 @@ renderer.setAnimationLoop(() => {
   let s = '';
   if (!solo && phase === 'play') {
     if (!fakePerson && !det.ready) s = det.loading ? 'Loading the target scanner…' : 'Target scanner off';
-    else if (personInCross() && !tgt) s = 'Not a scanned player: no damage';
+    else if (anyScans && personInCross() && !tgt) s = 'Not a scanned player: no damage';
     else if (!isHost && st && Date.now() - (st.s - offset) > 5000) s = 'Lost the host…';
   }
   $('status').textContent = s;
