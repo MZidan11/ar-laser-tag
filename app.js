@@ -140,7 +140,7 @@ async function openRoom(code, host, m) {
   try { history.replaceState(null, '', '?room=' + room + (params.has('local') ? '&local' : '')); } catch (e) {}
   $('roomCode').textContent = room;
   show('sMenu', false); show('sRoom', true); phase = 'lobby';
-  startGeo();
+  startGeo(); loadDetector();
   const hello = () => { if (!welcomed) up({ type: 'hello', name: myName }); };
   hello(); setInterval(hello, 1000);
   setInterval(() => { if (welcomed) up({ type: 'ping', c: Date.now() }); }, 1500);
@@ -184,6 +184,7 @@ function onDown(m, local) {
       $('netNote').textContent = isHost ? 'You are the host. Share the code.' : 'Connected to the host';
       break;
     case 'full': $('netNote').textContent = 'This room is full.'; break;
+    case 'sig': if (typeof m.id === 'string' && Array.isArray(m.s)) { try { sigs[m.id] = m.s.map(decSig); selfCache[m.id] = selfSim(sigs[m.id]); } catch (e) {} } break;
     case 'state': onState(m); break;
     case 'feed': feed(esc(m.text)); break;
     case 'shot': if (m.by !== myId && phase === 'play') sfx.far(); break;
@@ -227,12 +228,50 @@ function renderRoom() {
   show('teamPick', st.mode === 'team');
   const me = st.players.find((p) => p.id === myId);
   if (me) { $('tRed').setAttribute('aria-pressed', String(me.team === 'red')); $('tBlue').setAttribute('aria-pressed', String(me.team === 'blue')); }
-  $('squad').innerHTML = st.players.map((p) => `<div class="pc" style="--c:${colorOf(p.id)}"><div class="av">${esc(p.name.slice(0, 1).toUpperCase())}</div><div><b>${esc(p.name)}${p.id === myId ? ' (you)' : ''}</b><br><small>${p.id === st.host ? 'Host' : 'Ready'}${st.mode === 'team' ? ' · ' + p.team + ' team' : ''}${p.gps ? ' · GPS ✓' : ''}${p.h !== null ? ' · compass ✓' : ''}</small></div><small>${p.id === st.host ? '★' : ''}</small></div>`).join('');
-  const enough = st.players.length >= 2;
+  $('squad').innerHTML = st.players.map((p) => `<div class="pc" style="--c:${colorOf(p.id)}"><div class="av">${esc(p.name.slice(0, 1).toUpperCase())}</div><div><b>${esc(p.name)}${p.id === myId ? ' (you)' : ''}</b><br><small>${p.id === st.host ? 'Host' : 'Ready'}${st.mode === 'team' ? ' · ' + p.team + ' team' : ''}${p.gps ? ' · GPS ✓' : ''}${p.h !== null ? ' · compass ✓' : ''}</small></div>${p.id === myId ? `<small>${p.scanned ? 'scanned ✓' : 'not scanned'}</small>` : `<button class="scanBtn ${p.scanned ? 'done' : ''}" type="button" data-scan="${esc(p.id)}">${p.scanned ? 'RESCAN ✓' : 'SCAN'}</button>`}</div>`).join('');
+  const enough = st.players.length >= 2, unscanned = st.players.filter((p) => !p.scanned).map((p) => p.name);
   $('startBtn').classList.toggle('hide', !isHost);
-  $('startBtn').disabled = !enough;
-  $('roomHint').textContent = isHost ? (enough ? 'Everyone in? Start the match.' : 'Waiting for at least one more player…') : 'Waiting for the host to start…';
+  $('startBtn').disabled = !enough || unscanned.length > 0;
+  $('roomHint').textContent = !enough ? 'Waiting for at least one more player…' : unscanned.length ? 'Scan first: ' + unscanned.join(', ') : isHost ? 'Everyone scanned. Start the match!' : 'Waiting for the host to start…';
 }
+$('squad').addEventListener('click', (e) => { const b = e.target.closest('[data-scan]'); if (b) startScan(b.dataset.scan); });
+
+// ---- outfit scan: point at a player and hold; 12 samples as they turn round
+let scanning = null;
+function startScan(id) {
+  if (!stream) { toast('The camera is needed to scan', 2000); return; }
+  loadDetector();
+  scanning = { id, samples: [], last: 0, hold: false };
+  $('scanWho').textContent = 'Scanning ' + nameOf(id); $('scanBar').firstChild.style.width = '0%';
+  attachCam(); show('sRoom', false); show('sScan', true); show('gl', false);
+}
+function endScan(done) {
+  if (!scanning) return;
+  const s = scanning; scanning = null;
+  show('sScan', false); show('cam', false); $('scanBoxes').innerHTML = ''; scanBoxEls.length = 0;
+  if (phase === 'lobby') show('sRoom', true);
+  if (done) { up({ type: 'scan', target: s.id, s: s.samples.map(encSig) }); toast(nameOf(s.id) + ' scanned ✓', 1500); buzz(60); }
+}
+const scanBoxEls = [];
+function scanTick(nowMs) {
+  const tip = $('scanTip');
+  if (!det.ready) { tip.textContent = det.loading ? 'Loading the scanner…' : 'Scanner unavailable. Check the internet.'; return; }
+  const list = nowMs - det.at < 450 ? det.boxes : [], b = boxAtCross();
+  while (scanBoxEls.length < list.length) { const d = document.createElement('div'); d.className = 'bx'; $('scanBoxes').appendChild(d); scanBoxEls.push(d); }
+  scanBoxEls.forEach((el, i) => { const q = list[i]; if (!q) { el.style.display = 'none'; return; } el.style.display = 'block'; el.style.left = q.x0 + 'px'; el.style.top = q.y0 + 'px'; el.style.width = (q.x1 - q.x0) + 'px'; el.style.height = (q.y1 - q.y0) + 'px'; el.classList.toggle('lock', q === b); });
+  tip.textContent = !b ? 'Put them in the crosshair, whole body if possible.' : scanning.hold ? 'Scanning… ask them to turn slowly all the way round.' : 'Got them. Hold SCAN.';
+  if (scanning.hold && b && nowMs - scanning.last > 250) {
+    const f = fingerprint(b);
+    if (f) { scanning.samples.push(f); scanning.last = nowMs; buzz(15); }
+    $('scanBar').firstChild.style.width = (100 * scanning.samples.length / 12) + '%';
+    if (scanning.samples.length >= 12) endScan(true);
+  }
+}
+const sh = $('scanHold');
+sh.addEventListener('pointerdown', (e) => { e.preventDefault(); if (scanning) { scanning.hold = true; sh.classList.add('on'); } });
+['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => sh.addEventListener(ev, () => { if (scanning) scanning.hold = false; sh.classList.remove('on'); }));
+$('scanCancel').addEventListener('click', () => endScan(false));
+
 function renderScore() {
   const t = Math.ceil(st.left / 1000), clock = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
   if (st.mode === 'team') $('scoreBar').innerHTML = `<span class="r">${st.score.red}</span><small>${clock}<br>to ${st.limit}</small><span class="b">${st.score.blue}</span>`;
@@ -350,6 +389,9 @@ async function loadDetector() {
     const opts = (delegate) => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite', delegate },
       runningMode: 'VIDEO', scoreThreshold: 0.4, maxResults: 6, categoryAllowlist: ['person'] });
     try { det.model = await mp.ObjectDetector.createFromOptions(files, opts('GPU')); } catch (e) { det.model = await mp.ObjectDetector.createFromOptions(files, opts('CPU')); }
+    // a second small model turns a person's picture into an "appearance fingerprint" used to tell players apart
+    const eo = (delegate) => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/1/mobilenet_v3_small.tflite', delegate }, runningMode: 'IMAGE', l2Normalize: true });
+    try { det.emb = await mp.ImageEmbedder.createFromOptions(files, eo('GPU')); } catch (e) { det.emb = await mp.ImageEmbedder.createFromOptions(files, eo('CPU')); }
     det.ready = true;
   } catch (e) { toast('Target scanner could not load (' + (e.message || e) + '). Check the internet.', 3500); }
   det.loading = false;
@@ -364,12 +406,75 @@ function runDetection() {
     det.at = performance.now();
   } catch (e) { det.ready = false; toast('Target scanner stopped (' + (e.message || e) + ')', 3000); }
 }
+const isEnemyId = (id) => { if (!st) return true; const me = st.players.find((p) => p.id === myId), o = st.players.find((p) => p.id === id); return !(st.mode === 'team' && me && o && me.team === o.team); };
 function personInCross() {
   if (fakePerson) return fakeOn;
   if (performance.now() - det.at > 450) return false;
   const cx = innerWidth / 2, cy = innerHeight / 2;
   return det.boxes.some((b) => { const px = (b.x1 - b.x0) * 0.12; return cx >= b.x0 - px && cx <= b.x1 + px && cy >= b.y0 && cy <= b.y1; });
 }
+// ---- who is that? Outfit fingerprints (AI embedding + clothing colours) and matching
+const sigs = {};             // player id -> [{e: Float32Array, h: Float32Array}]
+const cropC = document.createElement('canvas'); cropC.width = 96; cropC.height = 192;
+const cropX = cropC.getContext('2d', { willReadFrequently: true });
+function boxAtCross() {
+  if (performance.now() - det.at > 450) return null;
+  const cx = innerWidth / 2, cy = innerHeight / 2; let best = null, bd = Infinity;
+  for (const b of det.boxes) {
+    const px = (b.x1 - b.x0) * 0.12;
+    if (cx < b.x0 - px || cx > b.x1 + px || cy < b.y0 || cy > b.y1) continue;
+    const d = Math.abs((b.x0 + b.x1) / 2 - cx); if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+function fingerprint(b) {
+  const v = $('cam'); if (!v.videoWidth || !det.emb) return null;
+  const s = Math.max(innerWidth / v.videoWidth, innerHeight / v.videoHeight), ox = (innerWidth - v.videoWidth * s) / 2, oy = (innerHeight - v.videoHeight * s) / 2;
+  const sx = Math.max(0, (b.x0 - ox) / s), sy = Math.max(0, (b.y0 - oy) / s);
+  const sw = Math.min(v.videoWidth - sx, (b.x1 - b.x0) / s), sh = Math.min(v.videoHeight - sy, (b.y1 - b.y0) / s);
+  if (sw < 8 || sh < 8) return null;
+  cropX.drawImage(v, sx, sy, sw, sh, 0, 0, 96, 192);
+  return fpFromCrop();
+}
+function fpFromCrop() {
+  // clothing colours: torso and legs only (skip the edges and the head), 8 hues x 3 saturations + 4 greys
+  const px = cropX.getImageData(14, 34, 68, 150).data, h = new Float32Array(28); let n = 0;
+  for (let i = 0; i < px.length; i += 8) {
+    const r = px[i] / 255, g = px[i + 1] / 255, bl = px[i + 2] / 255, mx = Math.max(r, g, bl), mn = Math.min(r, g, bl), d = mx - mn, sat = mx ? d / mx : 0;
+    if (sat < 0.2 || mx < 0.15) h[24 + Math.min(3, Math.floor(mx * 4))]++;
+    else { let hue = mx === r ? ((g - bl) / d) % 6 : mx === g ? (bl - r) / d + 2 : (r - g) / d + 4; hue = (hue + 6) % 6; h[Math.floor(hue / 6 * 8) * 3 + Math.min(2, Math.floor(sat * 3))]++; }
+    n++;
+  }
+  for (let i = 0; i < 28; i++) h[i] /= n || 1;
+  const r = det.emb.embed(cropC), e = r && r.embeddings && r.embeddings[0] && r.embeddings[0].floatEmbedding;
+  return e ? { e: Float32Array.from(e), h } : null;
+}
+const sim = (a, b) => { let c = 0; for (let i = 0; i < a.e.length; i++) c += a.e[i] * b.e[i]; let hi = 0; for (let i = 0; i < 28; i++) hi += Math.min(a.h[i], b.h[i]); return 0.55 * Math.max(0, c) + 0.45 * hi; };
+const encSig = (f) => { const q = new Int8Array(f.e.length); for (let i = 0; i < q.length; i++) q[i] = Math.max(-127, Math.min(127, Math.round(f.e[i] * 127))); let bin = ''; for (const x of new Uint8Array(q.buffer)) bin += String.fromCharCode(x); return { e: btoa(bin), h: Array.from(f.h, (x) => Math.round(x * 1000) / 1000) }; };
+const decSig = (x) => { const bin = atob(x.e), q = new Int8Array(bin.length); for (let i = 0; i < bin.length; i++) q[i] = (bin.charCodeAt(i) << 24) >> 24; return { e: Float32Array.from(q, (v) => v / 127), h: Float32Array.from(x.h) }; };
+// How alike a player's own scan samples are: a new sighting must look about as alike to count as them.
+function selfSim(list) { let t = 0, k = 0; for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j += 2) { t += sim(list[i], list[j]); k++; } return k ? t / k : 0.8; }
+const selfCache = {};
+// Recognise the person in box b among the other players. Returns { id, name, ok }.
+function recognise(b) {
+  const f = fingerprint(b); if (!f) return { id: '', ok: false };
+  const scores = [];
+  for (const [id, list] of Object.entries(sigs)) {
+    if (id === myId || !list.length || !(st && st.players.some((p) => p.id === id))) continue;
+    let best = 0; for (const x of list) best = Math.max(best, sim(f, x));
+    scores.push({ id, best });
+  }
+  scores.sort((a, b) => b.best - a.best);
+  if (!scores.length) return { id: '', ok: false };
+  const top = scores[0], need = Math.min(0.9, Math.max(0.55, (selfCache[top.id] ?? 0.8) - 0.1)), gap = scores[1] ? top.best - scores[1].best : 1;
+  return { id: top.id, ok: top.best >= need && gap >= 0.02, score: top.best };
+}
+let ident = { id: '', ok: false, at: 0 };   // last recognition of the person under the crosshair
+function targetNow() {
+  if (fakePerson) return typeof fakeOn === 'string' ? fakeOn : '';
+  return ident.ok && performance.now() - ident.at < 500 ? ident.id : '';
+}
+
 const boxEls = [];
 function drawBoxes(lockOn) {
   const list = !fakePerson && performance.now() - det.at < 450 ? det.boxes : [], cx = innerWidth / 2, cy = innerHeight / 2;
@@ -377,7 +482,12 @@ function drawBoxes(lockOn) {
   boxEls.forEach((el, i) => {
     const b = list[i]; if (!b) { el.style.display = 'none'; return; }
     el.style.display = 'block'; el.style.left = b.x0 + 'px'; el.style.top = b.y0 + 'px'; el.style.width = (b.x1 - b.x0) + 'px'; el.style.height = (b.y1 - b.y0) + 'px';
-    el.classList.toggle('lock', lockOn && cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1);
+    const under = cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1;
+    if (!el.firstChild) el.appendChild(document.createElement('b'));
+    const known = under && ident.ok && performance.now() - ident.at < 500, enemy = known && isEnemyId(ident.id);
+    el.classList.toggle('lock', lockOn && enemy); el.classList.toggle('np', under && !known);
+    el.firstChild.textContent = under ? (known ? nameOf(ident.id) + (enemy ? '' : ' · TEAM') : 'NOT A PLAYER') : '';
+    el.firstChild.style.display = under ? '' : 'none';
   });
   $('cross').classList.toggle('on', lockOn);
 }
@@ -398,7 +508,7 @@ function fire() {
   fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
   let end = 14;
   if (solo) end = shootDrones(camera.position, fwdV, w.dmg);
-  else { const h = heading(); up({ type: 'fire', w: weapon, person: personInCross(), h: h === null ? undefined : Math.round(h * 10) / 10 }); }
+  else up({ type: 'fire', w: weapon, target: targetNow() }); // only the player the camera recognised can be hit
   tracer(muzzle.getWorldPosition(new THREE.Vector3()), camera.position.clone().addScaledVector(fwdV, end), weapon === 'rail' ? 0xff2d6f : 0x19e6ff, weapon === 'rail' ? 0.032 : 0.018);
   if (ammo[weapon] === 0) reload();
 }
@@ -474,6 +584,7 @@ function beginMatch() {
   attachCam(); show('gl', true); show('hud', true);
   hudHp();
   if (!solo) loadDetector();
+  if (scanning) endScan(false);
   setTimeout(() => { if (usingDrag && !solo) toast('No motion sensor: hits still count, the radar needs the compass', 2500); else if (usingDrag) toast('No motion sensor: drag the screen to aim', 2500); }, 1500);
 }
 function endMatchView() { show('hud', false); show('gl', false); show('cam', false); released(); }
@@ -579,6 +690,7 @@ let lastT = performance.now();
 renderer.setAnimationLoop(() => {
   const nowMs = performance.now(), now = nowMs / 1000, dt = Math.min(0.05, (nowMs - lastT) / 1000); lastT = nowMs;
   const inMatch = solo || phase === 'play' || phase === 'countdown';
+  if (scanning) { if (det.ready && nowMs - det.last > 100) { det.last = nowMs; runDetection(); } scanTick(nowMs); return; }
   if (!inMatch) return;
   aim();
   if (det.ready && nowMs - det.last > 100) { det.last = nowMs; runDetection(); }
@@ -588,7 +700,12 @@ renderer.setAnimationLoop(() => {
   if (!solo && !alive) $('deadT').textContent = `Back in ${Math.max(0, Math.ceil(deadUntil - now))}`;
   if (solo && !alive) $('deadT').textContent = `Back in ${Math.max(0, Math.ceil(deadUntil - now))}`;
   // HUD
-  const lock = !solo && phase === 'play' && personInCross();
+  if (!solo && phase === 'play' && !fakePerson && det.emb && nowMs - ident.at > 150) {
+    const b = boxAtCross();
+    if (b) { const r = recognise(b); ident = { id: r.id, ok: r.ok, at: nowMs }; } else ident = { id: '', ok: false, at: nowMs };
+  }
+  const tgt = !solo && phase === 'play' ? targetNow() : '';
+  const lock = !!tgt && isEnemyId(tgt);
   drawBoxes(lock);
   const w = W[weapon], rl = reloadEnd[weapon] > now;
   $('wName').textContent = w.name + (rl ? ' · reloading' : '');
@@ -597,6 +714,7 @@ renderer.setAnimationLoop(() => {
   let s = '';
   if (!solo && phase === 'play') {
     if (!fakePerson && !det.ready) s = det.loading ? 'Loading the target scanner…' : 'Target scanner off';
+    else if (personInCross() && !tgt) s = 'Not a scanned player: no damage';
     else if (!isHost && st && Date.now() - (st.s - offset) > 5000) s = 'Lost the host…';
   }
   $('status').textContent = s;
@@ -620,5 +738,5 @@ renderer.setAnimationLoop(() => {
 });
 
 // test hook (used only by automated checks)
-window.__lt = { set person(v) { fakeOn = v; }, get state() { return { phase, hp, alive, weapon, ammo: { ...ammo }, welcomed, isHost, solo, downs, wave, drones: drones.length, boss: bossAlive, players: st ? st.players.map((p) => ({ n: p.name, hp: p.hp, k: p.kills, alive: p.alive, team: p.team })) : [] }; }, aim(y, p) { dragYaw = y; dragPitch = p; }, dronesAt() { return drones.map((d) => d.g.position.toArray()); } };
+window.__lt = { scanner() { return { ready: det.ready, emb: !!det.emb }; }, load() { loadDetector(); }, fpImage(img, x, y, w, h) { cropX.drawImage(img, x, y, w, h, 0, 0, 96, 192); return fpFromCrop(); }, sim, detectImage(img) { return det.model && det.model.detectForVideo(img, performance.now() + Math.random()); }, set person(v) { fakeOn = v; }, get myId() { return myId; }, fakeScan(id) { if (fakePerson) up({ type: 'scan', target: id, s: [{ e: 'AAAA', h: new Array(28).fill(0) }] }); }, get state() { return { phase, hp, alive, weapon, ammo: { ...ammo }, welcomed, isHost, solo, downs, wave, drones: drones.length, boss: bossAlive, players: st ? st.players.map((p) => ({ n: p.name, hp: p.hp, k: p.kills, alive: p.alive, team: p.team })) : [] }; }, aim(y, p) { dragYaw = y; dragPitch = p; }, dronesAt() { return drones.map((d) => d.g.position.toArray()); } };
 })();
