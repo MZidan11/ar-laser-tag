@@ -13,6 +13,9 @@
     maxRewindMs: 600,   // relay adds latency, so allow a longer rewind than the LAN server
     historyMs: 1500,
     idleKickMs: 12000,
+    // Live-camera aim assist: the shooter's phone saw a person under the crosshair and names who it
+    // thinks it is. Accept if that player's map position is within this angle of the shot.
+    assistMaxDeg: 30,
   };
 
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -161,8 +164,18 @@
         if (!this.cfg.friendlyFire && p.team && p.team === o.team) continue;
         targets.push({ id: o.id, pose: poseAt(o.history, t) });
       }
-      const hit = findHit(m.o, m.d, targets, this.cfg);
-      this.out({ type: 'shot', shooter: p.id, o: r3(m.o), d: r3(m.d), hit: hit ? hit.id : '', len: hit ? Math.round(hit.t * 100) / 100 : 0 });
+      let hit = findHit(m.o, m.d, targets, this.cfg), assisted = false;
+      if (!hit && typeof m.aim === 'string') {
+        const tg = targets.find((x) => x.id === m.aim);
+        if (tg) {
+          const cap = capsuleFromPose(tg.pose, this.cfg);
+          const v = sub([(cap.a[0] + cap.b[0]) / 2, (cap.a[1] + cap.b[1]) / 2, (cap.a[2] + cap.b[2]) / 2], m.o);
+          const dist = Math.sqrt(dot(v, v)), dl = Math.sqrt(dot(m.d, m.d)) || 1;
+          const ang = Math.acos(clamp(dot(v, m.d) / ((dist || 1) * dl), -1, 1)) * 180 / Math.PI;
+          if (dist <= this.cfg.maxRange && ang <= this.cfg.assistMaxDeg) { hit = { id: tg.id, t: dist }; assisted = true; }
+        }
+      }
+      this.out({ type: 'shot', shooter: p.id, o: r3(m.o), d: r3(m.d), hit: hit ? hit.id : '', len: hit ? Math.round(hit.t * 100) / 100 : 0, assist: assisted });
       this.out({ type: 'ammo', ammo: p.ammo, reloading: false }, p.id);
       if (hit) this.applyHit(p, this.players.get(hit.id));
       if (p.ammo === 0) this.startReload(p);
