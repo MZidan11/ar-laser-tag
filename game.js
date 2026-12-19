@@ -1,7 +1,7 @@
 // AR Laser Tag v4 – match rules. Runs on the HOST phone only.
-// Hits are seen by the shooter's camera (a real person under the crosshair). The host decides
-// WHO was hit: the enemy whose GPS bearing best matches where the shooter was aiming, or, without
-// usable GPS, the enemy facing the shooter most directly. No calibration of any kind.
+// Before the match every player's outfit is scanned. In the match the shooter's camera recognises
+// WHO is under the crosshair (by outfit) and names them in the shot; only that player can be hit.
+// A body that matches nobody (a bystander) never causes damage. No calibration of any kind.
 (function (root) {
   'use strict';
 
@@ -12,7 +12,7 @@
   const CFG = {
     maxHp: 100, respawnMs: 6000, protectMs: 2500, countdownMs: 3500,
     matchMs: 5 * 60 * 1000, killLimit: { ffa: 10, team: 20 }, maxPlayers: { ffa: 4, team: 6 },
-    idleKickMs: 15000,
+    idleKickMs: 15000, maxSamples: 24,
   };
 
   const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
@@ -24,24 +24,6 @@
   const okNum = (x) => typeof x === 'number' && isFinite(x);
   const goodGps = (p) => p && okNum(p.lat) && okNum(p.lon) && okNum(p.acc) && p.acc <= 40;
 
-  // Pick who a camera-confirmed shot hit. The camera saw a human body under the crosshair, so the
-  // shot ALWAYS hits someone; GPS and compass only decide which enemy when there are several.
-  function chooseTarget(shooter, aimHeading, enemies, cfg) {
-    if (!enemies.length) return null;
-    if (enemies.length === 1) return enemies[0];
-    let best = null, bestScore = Infinity;
-    for (const e of enemies) {
-      let score;
-      const gps = goodGps(shooter.gps) && goodGps(e.gps) ? bearingDist(shooter.gps, e.gps) : null;
-      if (!okNum(aimHeading)) score = gps ? gps.dist : 1e6;                 // no compass: nearest enemy
-      else if (gps && gps.dist > shooter.gps.acc + e.gps.acc) score = Math.abs(wrap180(gps.brg - aimHeading)); // where I aimed
-      else score = 30 + facing(e, aimHeading);                              // too close for GPS: who faces me
-      if (score < bestScore) { bestScore = score; best = e; }
-    }
-    return best;
-  }
-  // How far the enemy is from facing straight back at the shooter (0 = looking right at them).
-  const facing = (e, aimHeading) => (okNum(e.heading) ? Math.abs(wrap180(e.heading - (aimHeading + 180))) : 90);
 
   class Game {
     // send(msg, toId?) delivers to one player (toId) or everyone.
@@ -50,6 +32,7 @@
       this.mode = mode === 'team' ? 'team' : 'ffa';
       this.players = new Map(); this.phase = 'lobby'; this.phaseAt = now(); this.endsAt = 0;
       this.score = { red: 0, blue: 0 }; this.results = null;
+      this.sigs = {}; // player id -> outfit samples [{e: base64 int8 embedding, h: colour histogram}]
     }
 
     teamFor() {
@@ -73,6 +56,7 @@
         }
         p.name = String(m.name || 'Player').slice(0, 16); p.seen = now;
         this.out({ type: 'welcome', id, s: now, mode: this.mode, weapons: WEAPONS, maxHp: this.cfg.maxHp }, id);
+        for (const [pid, list] of Object.entries(this.sigs)) this.out({ type: 'sig', id: pid, s: list }, id);
         return;
       }
       const p = this.players.get(id);
@@ -87,8 +71,15 @@
         this.startMatch();
       } else if (m.type === 'lobby' && id === this.hostId && this.phase === 'over') {
         this.phase = 'lobby'; this.phaseAt = now;
+      } else if (m.type === 'scan' && typeof m.target === 'string' && this.players.has(m.target) && Array.isArray(m.s)) {
+        const ok = m.s.filter((x) => x && typeof x.e === 'string' && x.e.length < 4000 && Array.isArray(x.h) && x.h.length < 64).slice(0, this.cfg.maxSamples);
+        if (!ok.length) return;
+        this.sigs[m.target] = (this.sigs[m.target] || []).concat(ok).slice(-this.cfg.maxSamples);
+        this.players.get(m.target).scanned = true;
+        this.out({ type: 'sig', id: m.target, s: this.sigs[m.target] });
+        this.feed(`${p.name} scanned ${this.players.get(m.target).name}`);
       } else if (m.type === 'fire') this.onFire(p, m);
-      else if (m.type === 'bye') { this.players.delete(id); this.feed(`${p.name} left`); }
+      else if (m.type === 'bye') { this.players.delete(id); delete this.sigs[id]; this.feed(`${p.name} left`); }
     }
 
     feed(text) { this.out({ type: 'feed', text }); }
@@ -105,11 +96,9 @@
       if (now - (p.lastFire[m.w] || 0) < w.everyMs * 0.7) return;
       p.lastFire[m.w] = now;
       if (p.protectUntil > now) p.protectUntil = now; // shooting ends your spawn protection
-      let t = null;
-      if (m.person === true) {
-        const enemies = [...this.players.values()].filter((e) => e !== p && e.alive && e.protectUntil <= now && now - e.seen < 5000 && !(this.mode === 'team' && e.team === p.team));
-        t = chooseTarget(p, okNum(m.h) ? m.h : null, enemies, this.cfg);
-      }
+      // The shooter's camera recognised this player under the crosshair. Only a living enemy can be hit.
+      let t = typeof m.target === 'string' ? this.players.get(m.target) : null;
+      if (t && (t === p || !t.alive || t.protectUntil > now || (this.mode === 'team' && t.team === p.team))) t = null;
       this.out({ type: 'shot', by: p.id, w: m.w, hit: t ? t.id : '' });
       if (!t) return;
       t.hp = Math.max(0, t.hp - w.dmg);
@@ -141,7 +130,7 @@
       if (this.phase === 'countdown' && now - this.phaseAt >= this.cfg.countdownMs) { this.phase = 'play'; this.phaseAt = now; this.endsAt = now + this.cfg.matchMs; }
       if (this.phase === 'play' && now >= this.endsAt) this.endMatch();
       const players = [...this.players.values()].map((p) => ({ id: p.id, name: p.name, team: p.team, hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths,
-        prot: p.protectUntil > now, gps: goodGps(p.gps) ? [Math.round(p.gps.lat * 1e7) / 1e7, Math.round(p.gps.lon * 1e7) / 1e7] : null, h: okNum(p.heading) ? Math.round(p.heading) : null }));
+        prot: p.protectUntil > now, scanned: !!p.scanned, gps: goodGps(p.gps) ? [Math.round(p.gps.lat * 1e7) / 1e7, Math.round(p.gps.lon * 1e7) / 1e7] : null, h: okNum(p.heading) ? Math.round(p.heading) : null }));
       this.out({ type: 'state', s: now, mode: this.mode, phase: this.phase, host: this.hostId,
         cd: this.phase === 'countdown' ? Math.max(0, this.cfg.countdownMs - (now - this.phaseAt)) : 0,
         left: this.phase === 'play' ? Math.max(0, this.endsAt - now) : 0, limit: this.cfg.killLimit[this.mode],
@@ -149,6 +138,6 @@
     }
   }
 
-  root.LT = { CFG, WEAPONS, Game, chooseTarget, bearingDist, wrap180 };
+  root.LT = { CFG, WEAPONS, Game, bearingDist, wrap180 };
   if (typeof module !== 'undefined') module.exports = root.LT;
 })(typeof window !== 'undefined' ? window : globalThis);
