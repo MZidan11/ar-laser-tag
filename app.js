@@ -62,6 +62,7 @@ let rules = { maxHp: 100, magSize: 12, reloadMs: 2000, fireIntervalMs: 250, resp
 let myName = 'Player', myTeam = 'red', mode = 'cam', previewChecked = false;
 let playing = false, calibrated = false, alive = true, hp = 100, ammo = 12, reloadEnd = 0, nextShot = 0;
 let players = [], names = {};
+let solo = false; // drone practice: no room, no calibration
 
 function up(msg) {
   if (isHost) game.handle(myId, msg);
@@ -323,10 +324,11 @@ function fire() {
   if (!playing || !alive || !calibrated || !welcomed || reloadEnd > now || now < nextShot) return;
   if (ammo <= 0) { sfx.empty(); doReload(false); nextShot = now + 0.3; return; }
   nextShot = now + rules.fireIntervalMs / 1000; ammo--; recoil = 1; flashUntil = now + 0.05; sfx.pew();
-  const s = sharedPose();
-  up({ type: 'fire', t: serverNow(), o: s.p, d: s.d, aim: aimId() });
   fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
-  tracer(muzzle.getWorldPosition(new THREE.Vector3()), camera.position.clone().addScaledVector(fwdV, C.maxRange), TEAM[myTeam]);
+  let endDist = C.maxRange;
+  if (solo) endDist = shootDrones(camera.position, fwdV);
+  else { const s = sharedPose(); up({ type: 'fire', t: serverNow(), o: s.p, d: s.d, aim: aimId() }); }
+  tracer(muzzle.getWorldPosition(new THREE.Vector3()), camera.position.clone().addScaledVector(fwdV, endDist), TEAM[myTeam]);
   if (ammo === 0) doReload(false);
 }
 function doReload(tell) {
@@ -426,7 +428,8 @@ function leave() {
   setTimeout(() => { location.href = location.pathname + (params.has('local') ? '?local' : ''); }, 150);
 }
 
-$('startBtn').addEventListener('click', async () => {
+$('startBtn').addEventListener('click', () => startPlaying());
+async function startPlaying() {
   $('setupErr').textContent = '';
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume && ac.resume(); } catch (e) {}
   try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
@@ -441,10 +444,11 @@ $('startBtn').addEventListener('click', async () => {
       session.addEventListener('select', () => { if (calStep) calTap(); else fire(); });
       session.addEventListener('end', () => { if (playing) leave(); });
       xrStartedAt = performance.now(); calibrated = false;
+      if (solo) { setCalib({ x: 0, z: 0, yaw: 0 }); calibrated = true; beginPlay('Drones incoming! Tap the screen or hold FIRE'); return; }
       if (hitSrc) calStep = 1; else setTimeout(() => { if (!calibrated) calibrateXR(); }, 2000);
       beginPlay('');
       loadDetector();
-    } catch (e) { show('hud', false); $('setupErr').textContent = 'Could not start AR: ' + e.message + '. You can tick "Test without camera" in the lobby, or use camera mode.'; }
+    } catch (e) { show('hud', false); if (solo) { show('lobby', true); $('lobbyErr').textContent = 'Could not start AR: ' + e.message; return; } $('setupErr').textContent = 'Could not start AR: ' + e.message + '. You can tick "Test without camera" in the lobby, or use camera mode.'; }
     return;
   }
   if (mode === 'cam') {
@@ -454,15 +458,15 @@ $('startBtn').addEventListener('click', async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
       const v = $('cam'); v.srcObject = stream; show('cam', true); await v.play().catch(() => {});
-      loadDetector();
+      if (!solo) loadDetector();
     } catch (e) { $('setupErr').textContent = 'Camera blocked (' + e.message + '). Playing without the camera view.'; }
     setTimeout(() => { if (devQ) yawOffset = -yawOfQ(devQ); else toast('No motion sensor access: drag to aim', 2500); }, 400);
   } else {
     scene.background = new THREE.Color(0x0b0d14); grid.visible = true;
   }
   setCalib({ x: 0, z: 0, yaw: 0 }); calibrated = true;
-  beginPlay('');
-});
+  beginPlay(solo ? 'Drones incoming! Hold FIRE or tap the screen' : '');
+}
 
 function beginPlay(status) {
   playing = true; hp = rules.maxHp; ammo = rules.magSize; hudHp();
@@ -615,6 +619,132 @@ function drawBoxes() {
   });
 }
 
+// ------------------------------------------------------------------ drone practice (solo, no setup)
+// Virtual drones fly around you in your own AR space and shoot back. Nothing to calibrate:
+// they are placed relative to where you are standing and looking.
+const drones = [];
+let dronesDown = 0, nextDroneAt = 0, droneTipUntil = 0;
+const droneMat = new THREE.MeshLambertMaterial({ color: 0x2a2f3a });
+function makeDrone(now) {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshLambertMaterial({ color: 0x2a2f3a, emissive: 0x000000 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), bodyMat); body.scale.set(1.3, 0.55, 1.3); g.add(body);
+  const a1 = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.02, 0.035), droneMat); a1.rotation.y = Math.PI / 4; g.add(a1);
+  const a2 = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.02, 0.035), droneMat); a2.rotation.y = -Math.PI / 4; g.add(a2);
+  const rotors = [];
+  for (const [x, z] of [[0.22, 0.22], [-0.22, 0.22], [0.22, -0.22], [-0.22, -0.22]]) {
+    const r = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.006, 18), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.4 }));
+    r.position.set(x, 0.04, z); g.add(r); rotors.push(r);
+  }
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff2a3a })); eye.position.set(0, -0.03, 0.18); g.add(eye);
+  const lc = document.createElement('canvas'); lc.width = 128; lc.height = 20;
+  const bar = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(lc), depthTest: false }));
+  bar.scale.set(0.42, 0.066, 1); bar.position.set(0, 0.3, 0); g.add(bar);
+  const d = { g, bodyMat, rotors, eye, lc, bar, hp: 100, target: new THREE.Vector3(), nextMove: 0, nextShot: now + 2.5 + Math.random() * 2, phase: Math.random() * 10, flashUntil: 0 };
+  placeDrone(d, true); d.g.position.copy(d.target).add(new THREE.Vector3(0, 1.5, 0)); // fly in from above
+  drawDroneBar(d); scene.add(g);
+  return d;
+}
+function drawDroneBar(d) {
+  const x = d.lc.getContext('2d'); x.clearRect(0, 0, 128, 20);
+  x.fillStyle = 'rgba(0,0,0,.6)'; x.fillRect(0, 0, 128, 20);
+  x.fillStyle = d.hp > 50 ? '#3ddc78' : d.hp > 25 ? '#f0b429' : '#ff3b4e'; x.fillRect(3, 3, 122 * d.hp / 100, 14);
+  d.bar.material.map.needsUpdate = true;
+}
+// A spot 3-7 m away, roughly in front of you (within ~70 degrees), 1.2-2.6 m off the floor.
+function placeDrone(d, front) {
+  fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const look = Math.atan2(fwdV.x, fwdV.z);
+  const cur = Math.atan2(d.g.position.x - camera.position.x, d.g.position.z - camera.position.z);
+  const base = front || !isFinite(cur) ? look : cur;
+  const ang = base + (Math.random() - 0.5) * (front ? 2.4 : 1.6);
+  const dist = 3 + Math.random() * 4;
+  d.target.set(camera.position.x + Math.sin(ang) * dist, 1.2 + Math.random() * 1.4, camera.position.z + Math.cos(ang) * dist);
+}
+function playerHit(dmg) {
+  if (!alive) return;
+  hp = Math.max(0, hp - dmg); hudHp(); flash(); sfx.hurt(); buzz(120);
+  if (hp === 0) {
+    alive = false; fireHeld = false; $('fire').classList.remove('on');
+    show('dead', true); $('deadBy').textContent = 'by a drone'; deadUntil = performance.now() / 1000 + 5;
+    feed('A drone got you');
+  }
+}
+const sparks = [];
+function explode(pos) {
+  for (let i = 0; i < 14; i++) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffb020 : 0xff3b4e, transparent: true }));
+    m.position.copy(pos);
+    const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(5);
+    scene.add(m); sparks.push({ m, v, born: performance.now() / 1000 });
+  }
+  beep(220, 40, 0.45, 'sawtooth', 0.14);
+}
+// Your shot vs the drones: exact ray-sphere test. Returns how far the laser should be drawn.
+function shootDrones(o, dir) {
+  let best = null, bt = C.maxRange;
+  for (const d of drones) {
+    const cx = d.g.position.x - o.x, cy = d.g.position.y - o.y, cz = d.g.position.z - o.z;
+    const t = cx * dir.x + cy * dir.y + cz * dir.z;
+    if (t < 0.3 || t > bt) continue;
+    const px = cx - dir.x * t, py = cy - dir.y * t, pz = cz - dir.z * t;
+    if (px * px + py * py + pz * pz <= 0.34 * 0.34) { best = d; bt = t; }
+  }
+  if (!best) return C.maxRange;
+  best.hp -= 34; best.flashUntil = performance.now() / 1000 + 0.12; hitT = 1; sfx.tick();
+  if (best.hp <= 0) {
+    explode(best.g.position); scene.remove(best.g); drones.splice(drones.indexOf(best), 1);
+    dronesDown++; feed(`Drone down! (${dronesDown})`); buzz(40);
+    nextDroneAt = performance.now() / 1000 + 1.5;
+  } else drawDroneBar(best);
+  return bt;
+}
+function tickDrones(now, dt) {
+  const want = Math.min(5, 2 + Math.floor(dronesDown / 4));
+  if (calibrated && alive && drones.length < want && now >= nextDroneAt) { drones.push(makeDrone(now)); nextDroneAt = now + 1.2; }
+  if (!alive && now >= deadUntil) { alive = true; hp = rules.maxHp; ammo = rules.magSize; reloadEnd = 0; hudHp(); show('dead', false); feed('Back in! Drones keep coming'); }
+  const k = 1 - Math.exp(-1.3 * dt), speedUp = 1 + dronesDown * 0.04;
+  for (const d of drones) {
+    if (now >= d.nextMove) { placeDrone(d, false); d.nextMove = now + 2 + Math.random() * 2.5; }
+    d.g.position.lerp(d.target, k);
+    d.g.position.y += Math.sin(now * 2.2 + d.phase) * 0.004;
+    d.g.lookAt(camera.position);
+    for (const r of d.rotors) r.rotation.y += dt * 40;
+    const charging = now > d.nextShot - 0.45;
+    d.eye.scale.setScalar(charging ? 1.9 + Math.sin(now * 40) * 0.3 : 1);
+    d.bodyMat.emissive.setHex(now < d.flashUntil ? 0xffffff : 0x000000);
+    if (now >= d.nextShot) {
+      d.nextShot = now + (1.6 + Math.random() * 1.8) / speedUp;
+      if (!alive) continue;
+      const from = d.eye.getWorldPosition(new THREE.Vector3());
+      const dist = from.distanceTo(camera.position);
+      const hit = Math.random() < Math.max(0.15, Math.min(0.45, 0.5 - dist * 0.04));
+      const to = camera.position.clone().add(new THREE.Vector3(0, -0.25, 0));
+      if (!hit) { const side = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize().multiplyScalar(0.7 + Math.random() * 0.6); to.add(side); }
+      tracer(from, to, 0xff2a3a);
+      sfx.far();
+      if (hit) playerHit(10);
+    }
+  }
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i], age = now - s.born;
+    s.v.y -= 9.8 * dt; s.m.position.addScaledVector(s.v, dt); s.m.material.opacity = Math.max(0, 1 - age / 0.7);
+    if (age > 0.7) { scene.remove(s.m); sparks.splice(i, 1); }
+  }
+  $('sR').textContent = dronesDown;
+}
+function startSolo() {
+  modeNote();
+  solo = true; welcomed = true; isHost = false;
+  myName = ($('name').value.trim() || 'Player').slice(0, 16); myTeam = pickTeam;
+  show('lobby', false);
+  $('roomTag').textContent = 'drones down'; $('sB').textContent = ''; $('sR').textContent = '0';
+  show('board', false); show('tools', false);
+  droneTipUntil = performance.now() / 1000 + 4;
+  startPlaying();
+}
+$('droneBtn').addEventListener('click', startSolo);
+
 // ------------------------------------------------------------------ loop
 function resize() { if (renderer.xr.isPresenting) return; renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
@@ -626,13 +756,15 @@ renderer.setAnimationLoop((t, frame) => {
     if (calibrated && welcomed && performance.now() - lastPose > 100) { lastPose = performance.now(); const s = sharedPose(); up({ type: 'pose', t: serverNow(), p: s.p, yaw: s.yaw }); }
     if (det.ready && calibrated && now - det.last > 0.16) { det.last = now; runDetection(frame); }
     if (fireHeld) fire();
+    if (solo) tickDrones(now, dt);
     if (reloadEnd && reloadEnd <= now) { reloadEnd = 0; ammo = rules.magSize; }
     // status line
     let st = '';
     if (calStep === 1) st = 'Step 1 of 2: put the yellow ring on the CENTRE of the START PAD, then tap the screen';
     else if (calStep === 2) st = 'Step 2 of 2: now put the ring on marker B (the X about 3 m in front of the pad) and tap';
     else if (!calibrated) st = 'Hold still… calibrating';
-    else if (!isHost && Date.now() - lastState > 5000) st = 'Waiting for the host…';
+    else if (solo && now < droneTipUntil) st = 'Drones incoming! Tap the screen or hold FIRE';
+    else if (!solo && !isHost && Date.now() - lastState > 5000) st = 'Waiting for the host…';
     $('status').textContent = st;
     if (!alive) $('deadT').textContent = `Back in the game in ${Math.max(0, Math.ceil(deadUntil - now))}`;
     $('ammo').innerHTML = reloadEnd > now ? 'RELOADING' : `${ammo} <small>/ ${rules.magSize}</small>`;
@@ -664,5 +796,5 @@ renderer.setAnimationLoop((t, frame) => {
 });
 
 // test hook (used only by automated checks)
-window.__arlt = { get state() { return { playing, calibrated, welcomed, isHost, hp, ammo, alive, players: players.map((p) => ({ n: p.name, hp: p.hp, alive: p.alive, k: p.kills, tracked: p.tracked })) }; }, setDrag(y, p) { dragYaw = y; dragPitch = p; }, setSpot(f, r) { spot.f = f; spot.r = r; } };
+window.__arlt = { get state() { return { playing, calibrated, welcomed, isHost, hp, ammo, alive, players: players.map((p) => ({ n: p.name, hp: p.hp, alive: p.alive, k: p.kills, tracked: p.tracked })) }; }, setDrag(y, p) { dragYaw = y; dragPitch = p; }, setSpot(f, r) { spot.f = f; spot.r = r; }, drones() { return { cam: [camera.position.x, camera.position.y, camera.position.z], list: drones.map((d) => [d.g.position.x, d.g.position.y, d.g.position.z, d.hp]), down: dronesDown }; } };
 })();
