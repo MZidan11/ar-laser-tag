@@ -83,6 +83,7 @@ const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform 
 function permState(id, ok, txt) { const el = $(id); el.classList.toggle('ok', ok === true); el.classList.toggle('no', ok === false); el.querySelector('.st').textContent = ok === true ? '✓' : ok === false ? '✕' : '…'; if (txt) el.querySelector('small').textContent = txt; }
 $('permBtn').addEventListener('click', async () => {
   $('permBtn').disabled = true; $('permErr').textContent = ''; $('permHelp').textContent = '';
+  loadDetector(); // start downloading the AI model straight away (once; it stays on the phone)
   // iPhone: motion permission must be asked first, straight from the tap
   let motP = Promise.resolve('granted');
   try { if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') motP = DeviceOrientationEvent.requestPermission(); } catch (e) { motP = Promise.resolve('denied'); }
@@ -114,6 +115,28 @@ $('permBtn').addEventListener('click', async () => {
     : 'Android: tap the icon left of the web address › Permissions › Camera › Allow, then reload. <a href="#" id="noCam">Continue without the camera (test mode)</a>';
   const nc = $('noCam'); if (nc) nc.addEventListener('click', (e) => { e.preventDefault(); show('sPerm', false); show('sMenu', true); });
 });
+
+// ================================================================== install on the phone (app icon, works offline)
+const standalone = matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+let installEvt = null;
+if ('serviceWorker' in navigator && !params.has('fake')) navigator.serviceWorker.register('sw.js').catch(() => {});
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { show('installBtn', false); $('installTip').textContent = 'Installed. Open it from your home screen.'; });
+if (!standalone) show('installBtn', true);
+$('installBtn').addEventListener('click', async () => {
+  if (installEvt) { installEvt.prompt(); try { const r = await installEvt.userChoice; if (r.outcome === 'accepted') show('installBtn', false); } catch (e) {} installEvt = null; return; }
+  $('installTip').textContent = isIOS ? 'In Safari tap Share (the square with an arrow), then "Add to Home Screen".'
+    : 'Open the browser menu (⋮ at the top right) and tap "Install app" or "Add to Home screen".';
+});
+// iPhone home-screen icon (iOS ignores the SVG icon): draw it once as a PNG
+try {
+  const c = document.createElement('canvas'); c.width = c.height = 180; const g = c.getContext('2d');
+  g.fillStyle = '#05060b'; g.fillRect(0, 0, 180, 180);
+  g.strokeStyle = '#19e6ff'; g.lineWidth = 10; g.beginPath(); g.arc(90, 90, 52, 0, 7); g.stroke();
+  g.lineWidth = 8; g.beginPath(); g.moveTo(90, 20); g.lineTo(90, 58); g.moveTo(90, 122); g.lineTo(90, 160); g.moveTo(20, 90); g.lineTo(58, 90); g.moveTo(122, 90); g.lineTo(160, 90); g.stroke();
+  g.fillStyle = '#ff2d6f'; g.beginPath(); g.arc(90, 90, 12, 0, 7); g.fill();
+  const l = document.createElement('link'); l.rel = 'apple-touch-icon'; l.href = c.toDataURL('image/png'); document.head.appendChild(l);
+} catch (e) {}
 
 // ================================================================== 2. menu, rooms, networking
 let relay = null, room = '', isHost = false, game = null, hostTag = '', welcomed = false, welcomeAt = 0, offset = 0;
@@ -184,7 +207,7 @@ function onDown(m, local) {
       $('netNote').textContent = isHost ? 'You are the host. Share the code.' : 'Connected to the host';
       break;
     case 'full': $('netNote').textContent = 'This room is full.'; break;
-    case 'sig': if (typeof m.id === 'string' && Array.isArray(m.s)) { try { sigs[m.id] = m.s.map(decSig); selfCache[m.id] = selfSim(sigs[m.id]); } catch (e) {} } break;
+    case 'sig': if (typeof m.id === 'string' && Array.isArray(m.s)) { loadEmbedder(); try { sigs[m.id] = m.s.map(decSig); selfCache[m.id] = selfSim(sigs[m.id]); } catch (e) {} } break;
     case 'state': onState(m); break;
     case 'feed': feed(esc(m.text)); break;
     case 'shot': if (m.by !== myId && phase === 'play') sfx.far(); break;
@@ -241,6 +264,7 @@ let scanning = null;
 function startScan(id) {
   if (!stream) { toast('The camera is needed to scan', 2000); return; }
   loadDetector();
+  loadEmbedder();
   scanning = { id, samples: [], last: 0, hold: false };
   $('scanWho').textContent = 'Scanning ' + nameOf(id); $('scanBar').firstChild.style.width = '0%';
   attachCam(); show('sRoom', false); show('sScan', true); show('gl', false);
@@ -255,8 +279,8 @@ function endScan(done) {
 const scanBoxEls = [];
 function scanTick(nowMs) {
   const tip = $('scanTip');
-  if (!det.ready) { tip.textContent = det.loading ? 'Loading the scanner…' : 'Scanner unavailable. Check the internet.'; return; }
-  const list = nowMs - det.at < 450 ? det.boxes : [], b = boxAtCross();
+  if (!det.ready || !det.emb) { tip.textContent = det.loading || det.embLoading ? 'Loading the scanner…' : 'Scanner unavailable. Check the internet.'; return; }
+  const list = nowMs - det.at < FRESH() ? det.boxes : [], b = boxAtCross();
   while (scanBoxEls.length < list.length) { const d = document.createElement('div'); d.className = 'bx'; $('scanBoxes').appendChild(d); scanBoxEls.push(d); }
   scanBoxEls.forEach((el, i) => { const q = list[i]; if (!q) { el.style.display = 'none'; return; } el.style.display = 'block'; el.style.left = q.x0 + 'px'; el.style.top = q.y0 + 'px'; el.style.width = (q.x1 - q.x0) + 'px'; el.style.height = (q.y1 - q.y0) + 'px'; el.classList.toggle('lock', q === b); });
   tip.textContent = !b ? 'Put them in the crosshair, whole body if possible.' : scanning.hold ? 'Scanning… ask them to turn slowly all the way round.' : 'Got them. Hold SCAN.';
@@ -376,29 +400,63 @@ addEventListener('pointermove', (e) => {
 addEventListener('pointerup', () => { if (drag && !drag.moved) { pulled(); released(); } drag = null; });
 
 // ================================================================== live camera: person detection
-// MediaPipe's small object detector runs on the phone ~10 times a second and finds people.
-const det = { ready: false, loading: false, last: 0, at: 0, boxes: [] };
+// Main engine (vision.js): the YOLOv10n person detector on WebGPU, or WebAssembly if the phone has no WebGPU.
+// The model is downloaded once and kept on the phone. MediaPipe is only a last fallback, and it
+// also provides the small "outfit fingerprint" model used by the optional player scan.
+const det = { ready: false, loading: false, last: 0, at: 0, boxes: [], engine: '' };
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const fakePerson = params.has('fake'); let fakeOn = false;
-async function loadDetector() {
-  if (det.loading || det.ready || fakePerson) return;
-  det.loading = true;
+const FRESH = () => (LTV.state.backend === 'wasm' || det.engine === 'MediaPipe' ? 800 : 450); // how long a detection counts
+function aiStatus() {
+  const s = LTV.state;
+  if (s.ready) { det.ready = true; det.engine = s.backend === 'webgpu' ? 'WebGPU' : 'WebAssembly'; }
+  det.loading = s.loading || !!det.mpLoading;
+  const row = $('pAI');
+  if (!row) return;
+  if (det.ready) permState('pAI', true, `Ready on this phone · ${det.engine}${det.engine === 'WebGPU' ? ' (graphics chip, fast)' : ''}${s.cached ? ' · saved' : ''}`);
+  else if (det.loading) permState('pAI', undefined, s.progress && s.progress < 1 ? `Downloading the AI model ${Math.round(s.progress * 100)}% (${s.mb} MB, once)` : 'Starting the AI engine…');
+  else if (s.error) permState('pAI', false, 'Could not load: ' + s.error);
+  $('aiNote').textContent = det.ready ? `AI vision: ${det.engine} ✓` : det.loading ? 'AI vision: loading…' : '';
+}
+function loadDetector() {
+  if (fakePerson || det.ready || det.loading || LTV.state.loading) return;
+  if (LTV.state.error) { loadMpDetector(); return; }
+  LTV.init(aiStatus).then(() => { if (!LTV.state.ready) loadMpDetector(); });
+}
+let mpLib = null, mpFiles = null;
+async function mpBase() { if (!mpLib) { const m = await import(MP + '/vision_bundle.mjs'); mpFiles = await m.FilesetResolver.forVisionTasks(MP + '/wasm'); mpLib = m; } return mpLib; }
+async function loadMpDetector() {
+  if (det.ready || det.mpLoading) return;
+  det.mpLoading = true; aiStatus();
   try {
-    const mp = await import(MP + '/vision_bundle.mjs');
-    const files = await mp.FilesetResolver.forVisionTasks(MP + '/wasm');
+    const mp = await mpBase();
     const opts = (delegate) => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite', delegate },
       runningMode: 'VIDEO', scoreThreshold: 0.4, maxResults: 6, categoryAllowlist: ['person'] });
-    try { det.model = await mp.ObjectDetector.createFromOptions(files, opts('GPU')); } catch (e) { det.model = await mp.ObjectDetector.createFromOptions(files, opts('CPU')); }
-    // a second small model turns a person's picture into an "appearance fingerprint" used to tell players apart
-    const eo = (delegate) => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/1/mobilenet_v3_small.tflite', delegate }, runningMode: 'IMAGE', l2Normalize: true });
-    try { det.emb = await mp.ImageEmbedder.createFromOptions(files, eo('GPU')); } catch (e) { det.emb = await mp.ImageEmbedder.createFromOptions(files, eo('CPU')); }
-    det.ready = true;
+    try { det.model = await mp.ObjectDetector.createFromOptions(mpFiles, opts('GPU')); } catch (e) { det.model = await mp.ObjectDetector.createFromOptions(mpFiles, opts('CPU')); }
+    det.ready = true; det.engine = 'MediaPipe';
   } catch (e) { toast('Target scanner could not load (' + (e.message || e) + '). Check the internet.', 3500); }
-  det.loading = false;
+  det.mpLoading = false; aiStatus();
+}
+// the optional outfit scan: a small model turns a person's picture into an "appearance fingerprint"
+async function loadEmbedder() {
+  if (det.emb || det.embLoading || fakePerson) return;
+  det.embLoading = true;
+  try {
+    const mp = await mpBase();
+    const eo = (delegate) => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/1/mobilenet_v3_small.tflite', delegate }, runningMode: 'IMAGE', l2Normalize: true });
+    try { det.emb = await mp.ImageEmbedder.createFromOptions(mpFiles, eo('GPU')); } catch (e) { det.emb = await mp.ImageEmbedder.createFromOptions(mpFiles, eo('CPU')); }
+  } catch (e) { toast('Outfit scanner could not load (' + (e.message || e) + ')', 3000); }
+  det.embLoading = false;
 }
 function runDetection() {
   const v = $('cam');
   if (!v.videoWidth || v.readyState < 2) return;
+  if (LTV.state.ready) {
+    LTV.detect(v, innerWidth, innerHeight).then((b) => { if (b) { det.boxes = b; det.at = performance.now(); } })
+      .catch((e) => { if (!det.failNoted) { det.failNoted = true; toast('AI vision error: ' + ((e && e.message) || e), 3000); } });
+    return;
+  }
+  if (!det.model) return;
   try {
     const r = det.model.detectForVideo(v, performance.now());
     const s = Math.max(innerWidth / v.videoWidth, innerHeight / v.videoHeight), ox = (innerWidth - v.videoWidth * s) / 2, oy = (innerHeight - v.videoHeight * s) / 2;
@@ -409,7 +467,7 @@ function runDetection() {
 const isEnemyId = (id) => { if (!st) return true; const me = st.players.find((p) => p.id === myId), o = st.players.find((p) => p.id === id); return !(st.mode === 'team' && me && o && me.team === o.team); };
 function personInCross() {
   if (fakePerson) return fakeOn;
-  if (performance.now() - det.at > 450) return false;
+  if (performance.now() - det.at > FRESH()) return false;
   const cx = innerWidth / 2, cy = innerHeight / 2;
   return det.boxes.some((b) => { const px = (b.x1 - b.x0) * 0.12; return cx >= b.x0 - px && cx <= b.x1 + px && cy >= b.y0 && cy <= b.y1; });
 }
@@ -418,7 +476,7 @@ const sigs = {};             // player id -> [{e: Float32Array, h: Float32Array}
 const cropC = document.createElement('canvas'); cropC.width = 96; cropC.height = 192;
 const cropX = cropC.getContext('2d', { willReadFrequently: true });
 function boxAtCross() {
-  if (performance.now() - det.at > 450) return null;
+  if (performance.now() - det.at > FRESH()) return null;
   const cx = innerWidth / 2, cy = innerHeight / 2; let best = null, bd = Infinity;
   for (const b of det.boxes) {
     const px = (b.x1 - b.x0) * 0.12;
@@ -477,7 +535,7 @@ function targetNow() {
 
 const boxEls = [];
 function drawBoxes(lockOn) {
-  const list = !fakePerson && performance.now() - det.at < 450 ? det.boxes : [], cx = innerWidth / 2, cy = innerHeight / 2;
+  const list = !fakePerson && performance.now() - det.at < FRESH() ? det.boxes : [], cx = innerWidth / 2, cy = innerHeight / 2;
   while (boxEls.length < list.length) { const d = document.createElement('div'); d.className = 'bx'; $('boxes').appendChild(d); boxEls.push(d); }
   boxEls.forEach((el, i) => {
     const b = list[i]; if (!b) { el.style.display = 'none'; return; }
@@ -740,5 +798,5 @@ renderer.setAnimationLoop(() => {
 });
 
 // test hook (used only by automated checks)
-window.__lt = { scanner() { return { ready: det.ready, emb: !!det.emb }; }, load() { loadDetector(); }, fpImage(img, x, y, w, h) { cropX.drawImage(img, x, y, w, h, 0, 0, 96, 192); return fpFromCrop(); }, sim, detectImage(img) { return det.model && det.model.detectForVideo(img, performance.now() + Math.random()); }, set person(v) { fakeOn = v; }, get myId() { return myId; }, fakeScan(id) { if (fakePerson) up({ type: 'scan', target: id, s: [{ e: 'AAAA', h: new Array(28).fill(0) }] }); }, get state() { return { phase, hp, alive, weapon, ammo: { ...ammo }, welcomed, isHost, solo, downs, wave, drones: drones.length, boss: bossAlive, players: st ? st.players.map((p) => ({ n: p.name, hp: p.hp, k: p.kills, alive: p.alive, team: p.team })) : [] }; }, aim(y, p) { dragYaw = y; dragPitch = p; }, dronesAt() { return drones.map((d) => d.g.position.toArray()); } };
+window.__lt = { scanner() { return { ready: det.ready, emb: !!det.emb, engine: det.engine, ms: Math.round(LTV.state.ms), err: LTV.state.error }; }, loadEmb() { loadEmbedder(); }, load() { loadDetector(); }, fpImage(img, x, y, w, h) { cropX.drawImage(img, x, y, w, h, 0, 0, 96, 192); return fpFromCrop(); }, sim, detectImage(img) { return LTV.state.ready ? LTV.detectImage(img) : det.model && det.model.detectForVideo(img, performance.now() + Math.random()); }, set person(v) { fakeOn = v; }, get myId() { return myId; }, fakeScan(id) { if (fakePerson) up({ type: 'scan', target: id, s: [{ e: 'AAAA', h: new Array(28).fill(0) }] }); }, get state() { return { phase, hp, alive, weapon, ammo: { ...ammo }, welcomed, isHost, solo, downs, wave, drones: drones.length, boss: bossAlive, players: st ? st.players.map((p) => ({ n: p.name, hp: p.hp, k: p.kills, alive: p.alive, team: p.team })) : [] }; }, aim(y, p) { dragYaw = y; dragPitch = p; }, dronesAt() { return drones.map((d) => d.g.position.toArray()); } };
 })();
