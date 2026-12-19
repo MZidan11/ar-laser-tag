@@ -125,6 +125,19 @@ a{color:var(--cy)}
 #center{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
 #cdN{font-family:var(--d);font-weight:900;font-size:clamp(90px,30vmin,200px);color:var(--cy);text-shadow:0 0 40px rgba(25,230,255,.7)}
 #toast{position:absolute;left:50%;top:30%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);padding:12px 18px;font-size:17px;text-align:center;max-width:86vw}
+#sScan{position:fixed;inset:0;z-index:6;pointer-events:none}
+#sScan button{pointer-events:auto}
+#scanTop{position:absolute;left:50%;top:max(16px,env(safe-area-inset-top));transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);padding:10px 16px;text-align:center;width:min(90vw,460px)}
+#scanTop b{font-family:var(--d);color:var(--cy);font-size:18px;text-transform:uppercase}#scanTop p{color:var(--ink);font-size:14px;margin-top:4px}
+#scanBar{height:8px;background:rgba(255,255,255,.12);margin-top:8px}#scanBar i{display:block;height:100%;width:0;background:var(--ok)}
+#scanBoxes{position:absolute;inset:0}
+#scanHold{position:absolute;left:50%;bottom:max(28px,env(safe-area-inset-bottom));transform:translateX(-50%);width:clamp(120px,32vmin,170px);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 50% 40%,#6af3ff,var(--cy) 60%,#007a8a);color:#001018;font-family:var(--d);font-weight:900;font-size:17px;box-shadow:0 0 30px rgba(25,230,255,.5)}
+#scanHold.on{transform:translateX(-50%) scale(.93)}
+#scanCancel{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(28px,env(safe-area-inset-bottom));background:var(--panel);border:1px solid rgba(255,255,255,.25);padding:10px 14px;min-height:44px}
+.scanBtn{font-family:var(--d);font-size:12px;letter-spacing:.06em;padding:8px 12px;min-height:40px;background:var(--cy);color:#001018;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.scanBtn.done{background:rgba(61,220,120,.18);color:var(--ok);border:1px solid var(--ok)}
+.bx b{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;background:rgba(8,10,16,.85);color:#fff;font-size:13px;padding:2px 8px;white-space:nowrap;font-family:var(--d)}
+.bx.lock b{background:var(--red)}.bx.np b{background:#555}
 @media (max-height:480px){#feed{display:none}}
 @media (max-width:600px){#top{top:calc(max(14px,env(safe-area-inset-top)) + 74px)}#feed{top:calc(max(14px,env(safe-area-inset-top)) + 150px)}#hpSeg i{width:10px}}
 </style>
@@ -172,8 +185,18 @@ a{color:var(--cy)}
   <div class="squad" id="squad"></div>
   <button class="btn mg cut" id="startBtn" type="button" disabled>Start match</button>
   <p class="small" id="roomHint" style="text-align:center"></p>
+  <p class="small" style="text-align:center">Every player must be scanned once so the game knows who you hit. Anyone else in view can't be hit.</p>
   <button class="btn ghost cut" id="leaveBtn" type="button">Leave</button>
 </div></section>
+
+<!-- ============ OUTFIT SCAN (squad room) ============ -->
+<div id="sScan" class="hide">
+  <div id="scanBoxes"></div>
+  <div id="scanTop"><b id="scanWho">Scanning</b><p id="scanTip">Point at them and hold SCAN. Ask them to turn slowly all the way round.</p><div id="scanBar"><i></i></div></div>
+  <div id="cross2" style="position:absolute;left:50%;top:50%;width:96px;height:96px;transform:translate(-50%,-50%);color:#fff"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 34V20h14M62 20h14v14M76 62v14H62M34 76H20V62"/><circle cx="48" cy="48" r="3" fill="currentColor"/></svg></div>
+  <button id="scanHold" type="button">HOLD TO<br>SCAN</button>
+  <button id="scanCancel" type="button">Cancel</button>
+</div>
 
 <!-- ============ 4. RESULTS ============ -->
 <section id="sOver" class="screen hide"><div class="wrap">
@@ -206,7 +229,7 @@ a{color:var(--cy)}
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
 <script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
-<script src="game.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="game.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
