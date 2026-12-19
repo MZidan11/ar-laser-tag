@@ -263,13 +263,15 @@ const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(1, 3, 2)
 
 // The blaster: a detailed rifle held at the bottom right, pointing at the crosshair
 const gun = new THREE.Group(); camera.add(gun);
+// the rifle model sits in its own group, turned so its side shows like in shooter games
+const gunBody = new THREE.Group(); gunBody.position.set(0, -0.02, -0.2); gunBody.rotation.set(0.05, 0.32, -0.08); gunBody.scale.setScalar(0.8); gun.add(gunBody);
 const mat = (c, e, metal = 0.55, rough = 0.4) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: rough, emissive: e || 0x000000 });
-const gunmetal = mat(0x3b414c, 0, 0.75, 0.32), polymer = mat(0x16181d, 0, 0.1, 0.75), steel = mat(0x7c8594, 0, 0.9, 0.22), tan = mat(0x6b5f4a, 0, 0.15, 0.7);
+const gunmetal = mat(0x5a626f, 0, 0.75, 0.32), polymer = mat(0x30343c, 0, 0.1, 0.7), steel = mat(0x9aa3b0, 0, 0.9, 0.22), tan = mat(0x8f8064, 0, 0.15, 0.7);
 const dark = polymer, mid = gunmetal; // also used by the drones
 const glowMat = new THREE.MeshBasicMaterial({ color: 0x19e6ff });
 const lensMat = new THREE.MeshStandardMaterial({ color: 0x1a3a55, metalness: 0.2, roughness: 0.05, emissive: 0x0a2233, transparent: true, opacity: 0.85 });
-const B = (s, p, m, r) => { const x = new THREE.Mesh(new THREE.BoxGeometry(...s), m); x.position.set(...p); if (r) x.rotation.set(...r); gun.add(x); return x; };
-const Cy = (rt, rb, h, p, m, seg = 20, axis = 'z') => { const x = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); if (axis === 'z') x.rotation.x = Math.PI / 2; x.position.set(...p); gun.add(x); return x; };
+const B = (s, p, m, r) => { const x = new THREE.Mesh(new THREE.BoxGeometry(...s), m); x.position.set(...p); if (r) x.rotation.set(...r); gunBody.add(x); return x; };
+const Cy = (rt, rb, h, p, m, seg = 20, axis = 'z') => { const x = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); if (axis === 'z') x.rotation.x = Math.PI / 2; x.position.set(...p); gunBody.add(x); return x; };
 // receiver (upper + lower)
 B([0.058, 0.05, 0.27], [0, 0.012, -0.03], gunmetal); B([0.054, 0.042, 0.2], [0, -0.032, -0.01], gunmetal);
 B([0.06, 0.008, 0.27], [0, 0.04, -0.03], steel);                                // top plate
@@ -302,7 +304,7 @@ const lens = Cy(0.02, 0.02, 0.003, [0, 0.087, -0.094], lensMat, 24);
 B([0.012, 0.012, 0.022], [0.029, 0.087, -0.045], gunmetal);                      // brightness knob
 // side flashlight on the handguard
 Cy(0.012, 0.012, 0.06, [-0.045, -0.005, -0.33], gunmetal, 16); Cy(0.011, 0.011, 0.002, [-0.045, -0.005, -0.361], new THREE.MeshBasicMaterial({ color: 0xeaf6ff }), 16);
-const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.008, -0.62); gun.add(muzzle);
+const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.008, -0.62); gunBody.add(muzzle);
 const flashM = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), new THREE.MeshBasicMaterial({ color: 0xbff6ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })); flashM.scale.set(1, 1, 2.2); muzzle.add(flashM); flashM.visible = false;
 const flashL = new THREE.PointLight(0x9ff0ff, 0, 1.2); muzzle.add(flashL);
 const gunLight = new THREE.PointLight(0xffffff, 0.9, 1.5); gunLight.position.set(0.25, 0.25, 0.1); camera.add(gunLight);
