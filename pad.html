@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>START PAD – AR Laser Tag</title>
+<style>
+@page{size:A4 landscape;margin:0}
+html,body{margin:0;background:#fff;font-family:system-ui,sans-serif}
+.bar{padding:12px 16px;background:#111;color:#fff;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.bar button{font:inherit;font-weight:700;padding:10px 16px;border:0;border-radius:8px;background:#ff3b4e;color:#fff;cursor:pointer}
+canvas{display:block;width:100%;height:auto}
+@media print{.bar{display:none}canvas{width:297mm;height:210mm}}
+</style>
+</head>
+<body>
+<div class="bar"><button type="button" onclick="print()">Print</button><span>Print on A4 (landscape), lay flat on the floor. Everyone stands on it facing the red arrow to calibrate.</span></div>
+<canvas id="c" width="2970" height="2100"></canvas>
+<script>
+{
+const c=document.getElementById('c'),g=c.getContext('2d'),W=c.width,H=c.height;
+let s=212;const r=()=>(s=(s*16807)%2147483647)/2147483647; // seeded, same pad every time
+const pal=['#e63946','#1d3557','#457b9d','#f4a261','#2a9d8f','#e9c46a','#141414','#78288c'];
+g.fillStyle='#fff';g.fillRect(0,0,W,H);
+for(let i=0;i<420;i++){g.fillStyle=pal[Math.floor(r()*8)];g.strokeStyle='#000';g.lineWidth=6;g.beginPath();const x=r()*W,y=r()*H,z=40+r()*240;
+  if(i%3===0)g.arc(x,y,z/2,0,7);else if(i%3===1){g.moveTo(x,y);g.lineTo(x+(r()-.5)*2*z,y+(r()-.5)*2*z);g.lineTo(x+(r()-.5)*2*z,y+(r()-.5)*2*z);g.closePath()}else g.rect(x,y,z,z*.6);g.fill();g.stroke()}
+g.fillStyle='#0f0f12';g.fillRect(W*.14,H*.36,W*.72,H*.28);g.strokeStyle='#e63946';g.lineWidth=22;g.strokeRect(W*.14,H*.36,W*.72,H*.28);
+g.fillStyle='#fff';g.font='bold 260px system-ui,sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('START PAD',W/2,H*.47);
+g.fillStyle='#f4a261';g.font='bold 76px system-ui,sans-serif';g.fillText('AR LASER TAG · FACE THE ARROW',W/2,H*.585);
+g.fillStyle='#e63946';g.strokeStyle='#000';g.lineWidth=10;g.beginPath();g.moveTo(W/2,40);g.lineTo(W/2-150,230);g.lineTo(W/2+150,230);g.closePath();g.fill();g.stroke();
+g.lineWidth=24;g.strokeRect(12,12,W-24,H-24);
+}
+</script>
+</body>
+</html>
