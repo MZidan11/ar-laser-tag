@@ -15,7 +15,7 @@
     idleKickMs: 12000,
     // Live-camera aim assist: the shooter's phone saw a person under the crosshair and names who it
     // thinks it is. Accept if that player's map position is within this angle of the shot.
-    assistMaxDeg: 30,
+    assistMaxDeg: 40, // wide enough to absorb GPS error (~3-5 m outdoors)
   };
 
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -88,6 +88,7 @@
     constructor(send, now = () => Date.now(), cfg = CFG) {
       this.cfg = cfg; this.now = now; this.out = send;
       this.players = new Map();
+      this.geo0 = null; // [lat, lon] of the shared map origin (the host's first good GPS fix)
     }
 
     ensure(id) {
@@ -122,6 +123,9 @@
       else if (msg.type === 'fire') this.onFire(p, msg);
       else if (msg.type === 'reload') this.startReload(p);
       else if (msg.type === 'bye') this.remove(id);
+      else if (msg.type === 'geo' && !this.geo0 && isFinite(msg.lat) && isFinite(msg.lon) && Math.abs(msg.lat) <= 90 && Math.abs(msg.lon) <= 180) {
+        this.geo0 = [msg.lat, msg.lon]; // first good GPS fix from anyone becomes the map origin
+      }
     }
 
     ensureKnown(id) { const p = this.players.get(id); if (p) p.lastSeen = this.now(); }
@@ -211,7 +215,7 @@
         return { id: p.id, name: p.name, team: p.team, hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths, mode: p.mode,
           tracked: !!last, p: last ? r3(last.p) : [0, 0, 0], yaw: last ? Math.round(last.yaw * 1000) / 1000 : 0 };
       });
-      this.out({ type: 'state', s: now, players });
+      this.out({ type: 'state', s: now, players, geo: this.geo0 });
     }
   }
 
