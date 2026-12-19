@@ -246,6 +246,12 @@ const buzz = (ms) => { try { navigator.vibrate && navigator.vibrate(ms); } catch
 const fwdV = new THREE.Vector3(), tmp = new THREE.Vector3();
 let dragYaw = 0, dragPitch = 0, devQ = null, yawOffset = 0, gotOrientation = false;
 let xrStartedAt = 0, spot = { f: 3, r: 0 };
+// Two-point floor calibration (Android AR): tap the pad centre, then marker B ~3 m in front of it.
+let hitSrc = null, calStep = 0, calA = null;
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.16, 32), new THREE.MeshBasicMaterial({ color: 0xffd23f, side: THREE.DoubleSide }));
+reticle.rotation.x = -Math.PI / 2; reticle.visible = false; scene.add(reticle);
+const markA = new THREE.Mesh(new THREE.CircleGeometry(0.1, 24), new THREE.MeshBasicMaterial({ color: 0x3ddc78, side: THREE.DoubleSide }));
+markA.rotation.x = -Math.PI / 2; markA.visible = false; scene.add(markA);
 const zee = new THREE.Vector3(0, 0, 1), eul = new THREE.Euler(), q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
 const qYaw = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
 addEventListener('deviceorientation', (e) => {
@@ -265,7 +271,11 @@ function updatePose(frame) {
     if (!pose) return false;
     const p = pose.transform.position, o = pose.transform.orientation;
     camera.position.set(p.x, p.y, p.z); camera.quaternion.set(o.x, o.y, o.z, o.w);
-    if (!calibrated && performance.now() - xrStartedAt > 2000) calibrateXR();
+    if (calStep && hitSrc) {
+      const r = frame.getHitTestResults(hitSrc), hp = r.length && r[0].getPose(ref);
+      reticle.visible = !!hp;
+      if (hp) reticle.position.set(hp.transform.position.x, hp.transform.position.y, hp.transform.position.z);
+    } else reticle.visible = false;
   } else {
     camera.position.set(spot.r, EYE, -spot.f);
     if (devQ && mode === 'cam') { qYaw.setFromAxisAngle(UP, yawOffset); camera.quaternion.copy(qYaw).multiply(devQ); }
@@ -274,7 +284,18 @@ function updatePose(frame) {
   camera.updateMatrixWorld(true);
   return true;
 }
-function calibrateXR() {
+function calTap() {
+  if (!reticle.visible) { toast('Point the camera at the floor and move it slowly until the yellow ring appears', 2200); return; }
+  if (calStep === 1) { calA = reticle.position.clone(); markA.position.set(calA.x, calA.y + 0.005, calA.z); markA.visible = true; calStep = 2; buzz(40); return; }
+  const dx = reticle.position.x - calA.x, dz = reticle.position.z - calA.z;
+  if (Math.hypot(dx, dz) < 1) { toast('Marker B must be at least 1 m from the pad (3 m is best)', 2200); return; }
+  // Origin = pad centre; "forward" = from the pad towards marker B. Both are real floor points,
+  // so the result doesn't depend on how the phone was held.
+  setCalib({ x: calA.x, z: calA.z, yaw: Math.atan2(-dx, -dz) });
+  calStep = 0; markA.visible = false; reticle.visible = false; calibrated = true; buzz(60);
+  toast('Calibrated. Go!', 1500);
+}
+function calibrateXR() { // fallback when the phone has no floor hit-test
   // You stand on the pad; the phone is held ~0.25 m in front of you.
   const yaw = yawOfQ(camera.quaternion);
   setCalib({ x: camera.position.x + Math.sin(yaw) * 0.25, z: camera.position.z + Math.cos(yaw) * 0.25, yaw });
@@ -282,7 +303,7 @@ function calibrateXR() {
   toast('Calibrated. Go!', 1500);
 }
 function realign() {
-  if (mode === 'xr') { calibrateXR(); return; }
+  if (mode === 'xr') { if (hitSrc) { calStep = 1; calibrated = false; markA.visible = false; } else calibrateXR(); return; }
   if (mode === 'cam' && devQ) { yawOffset = -yawOfQ(devQ); toast('Aligned to the pad direction', 1500); return; }
   dragYaw = 0; dragPitch = 0;
 }
@@ -303,7 +324,7 @@ function fire() {
   if (ammo <= 0) { sfx.empty(); doReload(false); nextShot = now + 0.3; return; }
   nextShot = now + rules.fireIntervalMs / 1000; ammo--; recoil = 1; flashUntil = now + 0.05; sfx.pew();
   const s = sharedPose();
-  up({ type: 'fire', t: serverNow(), o: s.p, d: s.d });
+  up({ type: 'fire', t: serverNow(), o: s.p, d: s.d, aim: aimId() });
   fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
   tracer(muzzle.getWorldPosition(new THREE.Vector3()), camera.position.clone().addScaledVector(fwdV, C.maxRange), TEAM[myTeam]);
   if (ammo === 0) doReload(false);
@@ -413,13 +434,16 @@ $('startBtn').addEventListener('click', async () => {
   if (mode === 'xr') {
     show('hud', true); // the AR overlay root must be visible when AR starts
     try {
-      const session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local-floor'], optionalFeatures: ['dom-overlay'], domOverlay: { root: $('hud') } });
+      const session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local-floor'], optionalFeatures: ['hit-test', 'dom-overlay', 'camera-access'], domOverlay: { root: $('hud') } });
       renderer.xr.setReferenceSpaceType('local-floor');
       await renderer.xr.setSession(session);
-      session.addEventListener('select', fire);
+      try { const vs = await session.requestReferenceSpace('viewer'); hitSrc = await session.requestHitTestSource({ space: vs }); } catch (e) { hitSrc = null; }
+      session.addEventListener('select', () => { if (calStep) calTap(); else fire(); });
       session.addEventListener('end', () => { if (playing) leave(); });
       xrStartedAt = performance.now(); calibrated = false;
-      beginPlay('Hold still on the pad… calibrating');
+      if (hitSrc) calStep = 1; else setTimeout(() => { if (!calibrated) calibrateXR(); }, 2000);
+      beginPlay('');
+      loadDetector();
     } catch (e) { show('hud', false); $('setupErr').textContent = 'Could not start AR: ' + e.message + '. You can tick "Test without camera" in the lobby, or use camera mode.'; }
     return;
   }
@@ -430,6 +454,7 @@ $('startBtn').addEventListener('click', async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
       const v = $('cam'); v.srcObject = stream; show('cam', true); await v.play().catch(() => {});
+      loadDetector();
     } catch (e) { $('setupErr').textContent = 'Camera blocked (' + e.message + '). Playing without the camera view.'; }
     setTimeout(() => { if (devQ) yawOffset = -yawOfQ(devQ); else toast('No motion sensor access: drag to aim', 2500); }, 400);
   } else {
@@ -447,6 +472,149 @@ function beginPlay(status) {
   if (status) toast(status, 2200);
 }
 
+// ------------------------------------------------------------------ live camera: person detection
+// A small AI model (MediaPipe, runs on the phone) finds people in the camera image ~6 times a second.
+// Boxes lock onto real players; a shot with a person under the crosshair names who it thinks that is
+// (the host still checks it against the map, see game.js assistMaxDeg).
+const det = { ready: false, loading: false, last: 0, at: 0, boxes: [], canvas: document.createElement('canvas'), misses: 0, warned: false };
+const DET_W = 256, MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const camLive = () => det.at > 0 && performance.now() - det.at < 700;
+async function loadDetector() {
+  if (det.loading || det.ready || mode === 'preview') return;
+  det.loading = true;
+  try {
+    const mp = await import(MP + '/vision_bundle.mjs');
+    const files = await mp.FilesetResolver.forVisionTasks(MP + '/wasm');
+    const opts = (delegate) => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite', delegate },
+      runningMode: 'IMAGE', scoreThreshold: 0.35, maxResults: 6, categoryAllowlist: ['person'] });
+    try { det.model = await mp.ObjectDetector.createFromOptions(files, opts('GPU')); }
+    catch (e) { det.model = await mp.ObjectDetector.createFromOptions(files, opts('CPU')); }
+    det.ready = true;
+    showHB = false; $('hbx').textContent = 'Hitboxes: off';
+    toast('Live camera ON: boxes lock onto players', 2000);
+  } catch (e) { toast('Live camera unavailable (' + (e.message || e) + '). The game still works.', 3500); }
+  det.loading = false;
+}
+let xrBinding = null, pipe = null;
+function makePipe(gl, W, H) {
+  const sh = (type, src) => { const o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o); return o; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 uv;void main(){uv=p*0.5+0.5;gl_Position=vec4(p,0.0,1.0);}'));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec2 uv;uniform sampler2D t;void main(){gl_FragColor=texture2D(t,uv);}'));
+  gl.linkProgram(prog);
+  const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const rt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, rt);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rt, 0);
+  return { W, H, prog, vbo, fbo, attr: gl.getAttribLocation(prog, 'p'), loc: gl.getUniformLocation(prog, 't'), buf: new Uint8Array(W * H * 4) };
+}
+// Android AR: copy the AR camera picture (WebXR raw camera access) into a small canvas.
+function grabXR(frame) {
+  const ref = renderer.xr.getReferenceSpace(), pose = frame && ref && frame.getViewerPose(ref);
+  const view = pose && pose.views[0];
+  if (!view || !view.camera || typeof XRWebGLBinding === 'undefined') return null;
+  const gl = renderer.getContext();
+  xrBinding = xrBinding || new XRWebGLBinding(frame.session, gl);
+  const tex = xrBinding.getCameraImage(view.camera);
+  if (!tex) return null;
+  const W = DET_W, H = Math.max(1, Math.round(DET_W * view.camera.height / view.camera.width));
+  if (gl.bindVertexArray) gl.bindVertexArray(null);
+  if (!pipe || pipe.W !== W || pipe.H !== H) pipe = makePipe(gl, W, H);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, pipe.fbo); gl.viewport(0, 0, W, H);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.CULL_FACE);
+  gl.useProgram(pipe.prog); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(pipe.loc, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pipe.vbo); gl.enableVertexAttribArray(pipe.attr); gl.vertexAttribPointer(pipe.attr, 2, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, pipe.buf);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  renderer.resetState(); // hand WebGL back to three.js
+  const c = det.canvas; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const ctx = c.getContext('2d'), img = ctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) img.data.set(pipe.buf.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); // GL rows are bottom-up
+  ctx.putImageData(img, 0, 0);
+  return { map: (x, y) => [x / W * innerWidth, y / H * innerHeight] };
+}
+// Camera mode (iPhone): the <video> fills the screen with object-fit: cover.
+function grabVideo() {
+  const v = $('cam'); if (!v.videoWidth) return null;
+  const W = DET_W, H = Math.round(DET_W * v.videoHeight / v.videoWidth), c = det.canvas;
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  c.getContext('2d').drawImage(v, 0, 0, W, H);
+  const s = Math.max(innerWidth / v.videoWidth, innerHeight / v.videoHeight), dw = v.videoWidth * s, dh = v.videoHeight * s;
+  const ox = (innerWidth - dw) / 2, oy = (innerHeight - dh) / 2;
+  return { map: (x, y) => [ox + x / W * dw, oy + y / H * dh] };
+}
+function runDetection(frame) {
+  try {
+    const src = mode === 'xr' ? grabXR(frame) : mode === 'cam' ? grabVideo() : null;
+    if (!src) {
+      if (++det.misses === 30 && !det.warned) { det.warned = true; toast("Live camera: this phone didn't share the AR camera picture, so boxes are off", 3000); }
+      return;
+    }
+    const r = det.model.detect(det.canvas);
+    det.boxes = (r.detections || []).map((d) => {
+      const b = d.boundingBox, a = src.map(b.originX, b.originY), z = src.map(b.originX + b.width, b.originY + b.height);
+      return { x0: Math.min(a[0], z[0]), y0: Math.min(a[1], z[1]), x1: Math.max(a[0], z[0]), y1: Math.max(a[1], z[1]), id: '' };
+    });
+    det.at = performance.now();
+    matchBoxes();
+  } catch (e) { det.ready = false; toast('Live camera stopped (' + (e.message || e) + ')', 3000); }
+}
+// Where a player's chest should appear on screen, from the shared map.
+const projV = new THREE.Vector3();
+function projectChest(v) {
+  projV.set(0, -0.4, C.bodyBehindPhone); v.g.localToWorld(projV);
+  let cam = camera;
+  if (renderer.xr.isPresenting) { const xc = renderer.xr.getCamera(); cam = (xc.cameras && xc.cameras[0]) || xc; }
+  projV.project(cam);
+  if (projV.z > 1 || projV.z < -1) return null; // behind me
+  return [(projV.x + 1) / 2 * innerWidth, (1 - projV.y) / 2 * innerHeight];
+}
+// Name each detected person: the player whose map position lands closest on screen.
+function matchBoxes() {
+  const cand = [];
+  for (const [id, v] of views) { if (!v.alive) continue; const sp = projectChest(v); if (sp) cand.push({ id, sp }); }
+  for (const b of det.boxes) {
+    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    let best = null, bd = Infinity;
+    for (const c of cand) { const d = Math.hypot(c.sp[0] - cx, c.sp[1] - cy); if (d < bd) { bd = d; best = c; } }
+    if (best && bd < innerWidth * 0.45) { b.id = best.id; cand.splice(cand.indexOf(best), 1); }
+  }
+}
+const isEnemy = (id) => teamOf(id) !== myTeam;
+function aimId() {
+  if (!camLive()) return '';
+  const cx = innerWidth / 2, cy = innerHeight / 2;
+  const b = det.boxes.find((q) => cx >= q.x0 && cx <= q.x1 && cy >= q.y0 && cy <= q.y1);
+  if (!b) return '';
+  if (b.id) return isEnemy(b.id) ? b.id : '';
+  let best = '', bd = Infinity; // unnamed person: the enemy predicted closest to the crosshair
+  for (const [id, v] of views) {
+    if (!v.alive || !isEnemy(id)) continue;
+    const sp = projectChest(v); if (!sp) continue;
+    const d = Math.hypot(sp[0] - cx, sp[1] - cy); if (d < bd) { bd = d; best = id; }
+  }
+  return best;
+}
+const boxEls = [];
+function drawBoxes() {
+  const list = camLive() ? det.boxes : [], cx = innerWidth / 2, cy = innerHeight / 2;
+  while (boxEls.length < list.length) { const d = document.createElement('div'); d.className = 'bx'; d.appendChild(document.createElement('b')); $('boxes').appendChild(d); boxEls.push(d); }
+  boxEls.forEach((el, i) => {
+    const b = list[i];
+    if (!b) { el.style.display = 'none'; return; }
+    const p = b.id ? players.find((q) => q.id === b.id) : null;
+    const lock = cx >= b.x0 && cx <= b.x1 && cy >= b.y0 && cy <= b.y1;
+    el.style.display = 'block';
+    el.style.left = b.x0 + 'px'; el.style.top = b.y0 + 'px'; el.style.width = (b.x1 - b.x0) + 'px'; el.style.height = (b.y1 - b.y0) + 'px';
+    el.style.color = p ? colOf(p.team) : '#ffffff';
+    el.classList.toggle('lock', lock);
+    el.firstChild.textContent = p ? `${p.name} · ${p.hp} HP` : lock ? 'TARGET' : 'Player';
+  });
+}
+
 // ------------------------------------------------------------------ loop
 function resize() { if (renderer.xr.isPresenting) return; renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
@@ -456,11 +624,14 @@ renderer.setAnimationLoop((t, frame) => {
   if (playing) {
     updatePose(frame);
     if (calibrated && welcomed && performance.now() - lastPose > 100) { lastPose = performance.now(); const s = sharedPose(); up({ type: 'pose', t: serverNow(), p: s.p, yaw: s.yaw }); }
+    if (det.ready && calibrated && now - det.last > 0.16) { det.last = now; runDetection(frame); }
     if (fireHeld) fire();
     if (reloadEnd && reloadEnd <= now) { reloadEnd = 0; ammo = rules.magSize; }
     // status line
     let st = '';
-    if (!calibrated) st = 'Hold still on the pad… calibrating';
+    if (calStep === 1) st = 'Step 1 of 2: put the yellow ring on the CENTRE of the START PAD, then tap the screen';
+    else if (calStep === 2) st = 'Step 2 of 2: now put the ring on marker B (the X about 3 m in front of the pad) and tap';
+    else if (!calibrated) st = 'Hold still… calibrating';
     else if (!isHost && Date.now() - lastState > 5000) st = 'Waiting for the host…';
     $('status').textContent = st;
     if (!alive) $('deadT').textContent = `Back in the game in ${Math.max(0, Math.ceil(deadUntil - now))}`;
@@ -476,6 +647,7 @@ renderer.setAnimationLoop((t, frame) => {
     v.hb.visible = showHB && v.alive;
     v.hbMat.color.setHex(now < v.flashUntil ? 0xffffff : v.alive ? v.col : 0x777777);
     v.gem.rotation.y += dt * 2;
+    v.label.visible = !camLive();
   }
   // rifle and effects
   recoil = Math.max(0, recoil - dt * 8);
@@ -486,6 +658,7 @@ renderer.setAnimationLoop((t, frame) => {
   mflash.visible = now < flashUntil;
   for (let i = tracers.length - 1; i >= 0; i--) { const tr = tracers[i], age = now - tr.born; tr.m.material.opacity = 1 - age / 0.15; if (age > 0.15) { scene.remove(tr.m); tr.m.geometry.dispose(); tr.m.material.dispose(); tracers.splice(i, 1); } }
   hitT = Math.max(0, hitT - dt * 4); $('hit').style.opacity = hitT;
+  drawBoxes();
   if (toastUntil && performance.now() > toastUntil) { show('toast', false); toastUntil = 0; }
   renderer.render(scene, camera);
 });
