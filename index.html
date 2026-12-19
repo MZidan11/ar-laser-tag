@@ -7,6 +7,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>AR Laser Tag · Party</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="apple-mobile-web-app-title" content="Laser Tag">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
 <style>
@@ -154,6 +158,7 @@ a{color:var(--cy)}
   <div class="perm" id="pCam"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="4"/></svg><div><b>Camera</b><small>See and target the other players</small></div><span class="st">·</span></div>
   <div class="perm" id="pLoc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg><div><b>Precise location</b><small>Radar, and tells the game who you hit</small></div><span class="st">·</span></div>
   <div class="perm" id="pMot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><div><b>Motion &amp; compass</b><small>Aim direction and the drone arena</small></div><span class="st">·</span></div>
+  <div class="perm" id="pAI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/><circle cx="12" cy="12" r="2.5"/></svg><div><b>AI vision</b><small>Finds people through the camera. Downloads once (about 5 MB), then runs on your phone</small></div><span class="st">·</span></div>
   <button class="btn cut" id="permBtn" type="button">Allow &amp; continue</button>
   <p class="err" id="permErr"></p>
   <p class="small" id="permHelp"></p>
@@ -173,6 +178,9 @@ a{color:var(--cy)}
   <div class="row"><input type="text" id="room" maxlength="4" placeholder="Room code" autocomplete="off" style="text-transform:uppercase"><button class="btn ghost cut" id="joinBtn" type="button">Join</button></div>
   <p class="err" id="menuErr"></p>
   <p class="small">Everyone opens this same link on their phone. Play outdoors or in a big room, at least 3 m apart.</p>
+  <button class="btn ghost cut hide" id="installBtn" type="button">⤓ Install on this phone</button>
+  <p class="small" id="installTip"></p>
+  <p class="small" id="aiNote" style="color:var(--ok)"></p>
 </div></section>
 
 <!-- ============ 3. SQUAD ROOM ============ -->
@@ -229,7 +237,8 @@ a{color:var(--cy)}
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
 <script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
-<script src="game.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="vision.js?v=11"></script>
+<script src="game.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
