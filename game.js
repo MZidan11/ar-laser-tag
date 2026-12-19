@@ -24,28 +24,33 @@
   const okNum = (x) => typeof x === 'number' && isFinite(x);
   const goodGps = (p) => p && okNum(p.lat) && okNum(p.lon) && okNum(p.acc) && p.acc <= 40;
 
-  // Who did a shot hit? Uses the shooter's aim and each receiver's own position and facing.
+  // Who did a shot hit? The shooter's camera already saw a body in the crosshair; this checks which
+  // player it can be, from the shooter's aim and each receiver's own position and facing.
+  // Phone compasses and indoor GPS are rough, so a player only counts as "not there" when the
+  // evidence is clear: GPS puts them well off the aim line, or their (held-up) phone points away.
+  // Returns { best, why } – why explains a miss to the shooter.
+  const LIM = { gpsOff: 70, faceOff: 115, minGps: 5, maxPitch: 60 };
   function pickByAim(shooter, aim, enemies) {
-    let best = null, bestScore = Infinity;
+    let best = null, bestScore = Infinity, why = enemies.length ? '' : 'none';
     for (const e of enemies) {
       let score;
       const gps = goodGps(shooter.gps) && goodGps(e.gps) ? bearingDist(shooter.gps, e.gps) : null;
       const slack = gps ? shooter.gps.acc + e.gps.acc : 0;
-      if (gps && gps.dist > 60 + slack) continue;                              // far too far away
-      if (gps && okNum(aim) && gps.dist > slack + 3) {                         // GPS can tell the direction
+      if (gps && gps.dist > 80 + slack) { why = why || `far:${e.name}:${Math.round(gps.dist)}`; continue; }        // far too far away
+      const headingOk = okNum(e.heading) && (!okNum(e.pitch) || Math.abs(e.pitch) <= LIM.maxPitch);              // phone held up, compass usable
+      if (gps && okNum(aim) && gps.dist > slack + LIM.minGps) {                                                   // GPS can tell the direction
         const off = Math.abs(wrap180(gps.brg - aim));
-        if (off > 45) continue;                                                 // not where the shooter aimed
+        if (off > LIM.gpsOff) { why = why || `gps:${e.name}:${Math.round(off)}`; continue; }                      // clearly somewhere else
         score = off;
-      } else if (okNum(aim) && okNum(e.heading)) {                             // indoors / too close: receiver must face the shooter
+      } else if (okNum(aim) && headingOk) {                                                                       // indoors / close: are they turned away?
         const f = Math.abs(wrap180(e.heading - (aim + 180)));
-        if (f > 80) continue;                                                   // turned away or hiding
+        if (f > LIM.faceOff) { why = why || `away:${e.name}:${Math.round(f)}`; continue; }                        // facing the same way as the shooter
         score = 50 + f;
-      } else score = 200;                                                       // no sensors on either phone
+      } else score = 200;                                                                                         // no usable sensors: trust the camera
       if (score < bestScore) { bestScore = score; best = e; }
     }
-    return best;
+    return { best, why: best ? '' : why };
   }
-
 
   class Game {
     // send(msg, toId?) delivers to one player (toId) or everyone.
@@ -86,6 +91,7 @@
       p.seen = now;
       if (m.type === 'pose') {
         if (okNum(m.h)) p.heading = ((m.h % 360) + 360) % 360;
+        p.pitch = okNum(m.p) ? m.p : null;
         if (okNum(m.lat) && okNum(m.lon) && okNum(m.acc) && Math.abs(m.lat) <= 90 && Math.abs(m.lon) <= 180) p.gps = { lat: m.lat, lon: m.lon, acc: Math.max(1, m.acc) };
       } else if (m.type === 'team' && this.mode === 'team' && this.phase === 'lobby') {
         p.team = m.team === 'blue' ? 'blue' : 'red';
@@ -118,14 +124,16 @@
       if (now - (p.lastFire[m.w] || 0) < w.everyMs * 0.7) return;
       p.lastFire[m.w] = now;
       if (p.protectUntil > now) p.protectUntil = now; // shooting ends your spawn protection
-      let t = null;
+      let t = null, why = '';
       if (typeof m.target === 'string' && m.target) t = this.players.get(m.target) || null;   // recognised by an outfit scan
       else if (m.person === true) {                                                               // a body under the crosshair
-        const enemies = [...this.players.values()].filter((e) => e !== p && e.alive && e.protectUntil <= now && now - e.seen < 5000 && !(this.mode === 'team' && e.team === p.team));
-        t = pickByAim(p, okNum(m.h) ? m.h : null, enemies);
-      }
-      if (t && (t === p || !t.alive || t.protectUntil > now || (this.mode === 'team' && t.team === p.team))) t = null;
-      this.out({ type: 'shot', by: p.id, w: m.w, hit: t ? t.id : '' });
+        const others = [...this.players.values()].filter((e) => e !== p && e.alive && now - e.seen < 5000 && !(this.mode === 'team' && e.team === p.team));
+        const enemies = others.filter((e) => e.protectUntil <= now);
+        const r = pickByAim(p, okNum(m.h) ? m.h : null, enemies);
+        t = r.best; why = !enemies.length && others.length ? 'protect' : r.why;
+      } else why = 'nobody';
+      if (t && (t === p || !t.alive || t.protectUntil > now || (this.mode === 'team' && t.team === p.team))) { t = null; why = why || 'protect'; }
+      this.out({ type: 'shot', by: p.id, w: m.w, hit: t ? t.id : '', why: t ? '' : why });
       if (!t) return;
       t.hp = Math.max(0, t.hp - w.dmg);
       this.out({ type: 'hit', by: p.id, target: t.id, hp: t.hp, dmg: w.dmg, from: okNum(p.heading) ? p.heading : null });
@@ -164,6 +172,6 @@
     }
   }
 
-  root.LT = { CFG, WEAPONS, Game, pickByAim, bearingDist, wrap180 };
+  root.LT = { CFG, WEAPONS, LIM, Game, pickByAim, bearingDist, wrap180 };
   if (typeof module !== 'undefined') module.exports = root.LT;
 })(typeof window !== 'undefined' ? window : globalThis);
