@@ -261,21 +261,51 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.03, 200); scene.add(camera);
 scene.add(new THREE.HemisphereLight(0xdfeaff, 0x30304a, 1.15));
 const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(1, 3, 2); camera.add(sun);
 
-// The blaster: a sci-fi rifle held at the bottom right of the screen
+// The blaster: a detailed rifle held at the bottom right, pointing at the crosshair
 const gun = new THREE.Group(); camera.add(gun);
-const mat = (c, e) => new THREE.MeshStandardMaterial({ color: c, metalness: 0.55, roughness: 0.35, emissive: e || 0x000000 });
-const dark = mat(0x1a1f2b), mid = mat(0x3a4256), glowMat = new THREE.MeshBasicMaterial({ color: 0x19e6ff });
-const box = (s, p, m, r) => { const x = new THREE.Mesh(new THREE.BoxGeometry(...s), m); x.position.set(...p); if (r) x.rotation.set(...r); gun.add(x); return x; };
-box([0.06, 0.07, 0.36], [0, 0, -0.04], dark); box([0.064, 0.03, 0.26], [0, 0.048, -0.05], mid);
-box([0.05, 0.085, 0.13], [0, -0.012, 0.19], mid); box([0.04, 0.09, 0.05], [0, -0.075, 0.06], dark, [0.25, 0, 0]);
-box([0.045, 0.07, 0.05], [0, -0.07, -0.1], mid); box([0.028, 0.04, 0.12], [0, 0.085, -0.02], dark);
-const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.005, 16), glowMat); lens.rotation.x = Math.PI / 2; lens.position.set(0, 0.085, -0.081); gun.add(lens);
-const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.022, 0.2, 14), mid); barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.005, -0.31); gun.add(barrel);
-const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.005, 8, 20), glowMat); ring1.position.set(0, 0.005, -0.37); gun.add(ring1);
-const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.005, 8, 20), glowMat); ring2.position.set(0, 0.005, -0.3); gun.add(ring2);
-box([0.004, 0.012, 0.3], [0.032, 0.012, -0.05], glowMat); box([0.004, 0.012, 0.3], [-0.032, 0.012, -0.05], glowMat);
-const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.005, -0.42); gun.add(muzzle);
-const flashM = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshBasicMaterial({ color: 0xbff6ff, transparent: true, opacity: 0.9 })); muzzle.add(flashM); flashM.visible = false;
+const mat = (c, e, metal = 0.55, rough = 0.4) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: rough, emissive: e || 0x000000 });
+const gunmetal = mat(0x3b414c, 0, 0.75, 0.32), polymer = mat(0x16181d, 0, 0.1, 0.75), steel = mat(0x7c8594, 0, 0.9, 0.22), tan = mat(0x6b5f4a, 0, 0.15, 0.7);
+const dark = polymer, mid = gunmetal; // also used by the drones
+const glowMat = new THREE.MeshBasicMaterial({ color: 0x19e6ff });
+const lensMat = new THREE.MeshStandardMaterial({ color: 0x1a3a55, metalness: 0.2, roughness: 0.05, emissive: 0x0a2233, transparent: true, opacity: 0.85 });
+const B = (s, p, m, r) => { const x = new THREE.Mesh(new THREE.BoxGeometry(...s), m); x.position.set(...p); if (r) x.rotation.set(...r); gun.add(x); return x; };
+const Cy = (rt, rb, h, p, m, seg = 20, axis = 'z') => { const x = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); if (axis === 'z') x.rotation.x = Math.PI / 2; x.position.set(...p); gun.add(x); return x; };
+// receiver (upper + lower)
+B([0.058, 0.05, 0.27], [0, 0.012, -0.03], gunmetal); B([0.054, 0.042, 0.2], [0, -0.032, -0.01], gunmetal);
+B([0.06, 0.008, 0.27], [0, 0.04, -0.03], steel);                                // top plate
+for (let i = 0; i < 14; i++) B([0.05, 0.008, 0.009], [0, 0.048, -0.15 + i * 0.019], gunmetal); // picatinny rail teeth
+B([0.004, 0.022, 0.06], [0.031, 0.012, 0.0], polymer);                          // ejection port cover
+B([0.012, 0.012, 0.03], [0.034, 0.03, 0.07], steel);                            // charging handle
+B([0.006, 0.008, 0.012], [0.031, -0.012, 0.05], glowMat);                       // status light
+// handguard with vents and a glow strip
+B([0.068, 0.068, 0.26], [0, 0.004, -0.29], polymer);
+for (let i = 0; i < 6; i++) { B([0.071, 0.012, 0.022], [0, 0.012, -0.2 - i * 0.034], gunmetal); B([0.071, 0.01, 0.022], [0, -0.016, -0.2 - i * 0.034], gunmetal); }
+B([0.002, 0.006, 0.22], [0.035, -0.002, -0.29], glowMat); B([0.002, 0.006, 0.22], [-0.035, -0.002, -0.29], glowMat);
+B([0.03, 0.028, 0.09], [0, -0.048, -0.3], polymer);                              // vertical foregrip base
+B([0.028, 0.075, 0.03], [0, -0.09, -0.29], polymer, [0.12, 0, 0]);               // foregrip
+// barrel and muzzle brake
+Cy(0.012, 0.012, 0.16, [0, 0.008, -0.49], steel);
+Cy(0.021, 0.021, 0.06, [0, 0.008, -0.585], gunmetal, 6);
+for (let i = 0; i < 3; i++) B([0.046, 0.006, 0.008], [0, 0.008, -0.567 - i * 0.016], polymer);
+// magazine, pistol grip, trigger guard
+B([0.034, 0.13, 0.07], [0, -0.105, -0.08], tan, [-0.2, 0, 0]); B([0.038, 0.012, 0.074], [0, -0.17, -0.093], polymer, [-0.2, 0, 0]);
+B([0.036, 0.11, 0.045], [0, -0.1, 0.075], polymer, [0.32, 0, 0]);
+B([0.008, 0.006, 0.06], [0, -0.065, 0.02], gunmetal); B([0.004, 0.02, 0.004], [0, -0.058, 0.01], steel);
+// stock
+B([0.03, 0.03, 0.12], [0, -0.005, 0.18], gunmetal); B([0.05, 0.085, 0.15], [0, -0.02, 0.29], polymer); B([0.054, 0.1, 0.02], [0, -0.025, 0.37], tan);
+B([0.044, 0.026, 0.12], [0, 0.034, 0.27], polymer);                              // cheek rest
+// red-dot optic
+B([0.03, 0.014, 0.05], [0, 0.06, -0.04], gunmetal);
+Cy(0.024, 0.024, 0.085, [0, 0.087, -0.045], polymer, 24);
+Cy(0.026, 0.026, 0.012, [0, 0.087, -0.09], gunmetal, 24); Cy(0.026, 0.026, 0.012, [0, 0.087, 0.0], gunmetal, 24);
+const lens = Cy(0.02, 0.02, 0.003, [0, 0.087, -0.094], lensMat, 24);
+B([0.012, 0.012, 0.022], [0.029, 0.087, -0.045], gunmetal);                      // brightness knob
+// side flashlight on the handguard
+Cy(0.012, 0.012, 0.06, [-0.045, -0.005, -0.33], gunmetal, 16); Cy(0.011, 0.011, 0.002, [-0.045, -0.005, -0.361], new THREE.MeshBasicMaterial({ color: 0xeaf6ff }), 16);
+const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.008, -0.62); gun.add(muzzle);
+const flashM = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), new THREE.MeshBasicMaterial({ color: 0xbff6ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })); flashM.scale.set(1, 1, 2.2); muzzle.add(flashM); flashM.visible = false;
+const flashL = new THREE.PointLight(0x9ff0ff, 0, 1.2); muzzle.add(flashL);
+const gunLight = new THREE.PointLight(0xffffff, 0.9, 1.5); gunLight.position.set(0.25, 0.25, 0.1); camera.add(gunLight);
 const GUNPOS = new THREE.Vector3();
 let recoil = 0, flashUntil = 0, swapT = 0;
 
@@ -453,7 +483,7 @@ function makeDrone(now, boss) {
   const g = new THREE.Group(), sc = boss ? 2.4 : 1;
   const bodyMat = mat(boss ? 0x3a0a14 : 0x262c3a); bodyMat.emissive = new THREE.Color(0);
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 18, 12), bodyMat); body.scale.set(1.3, 0.55, 1.3); g.add(body);
-  for (const r of [Math.PI / 4, -Math.PI / 4]) { const a = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.02, 0.035), dark); a.rotation.y = r; g.add(a); }
+  for (const r of [Math.PI / 4, -Math.PI / 4]) { const a = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.02, 0.035), polymer); a.rotation.y = r; g.add(a); }
   const rotors = [];
   for (const [x, z] of [[0.22, 0.22], [-0.22, 0.22], [0.22, -0.22], [-0.22, -0.22]]) { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.006, 18), new THREE.MeshBasicMaterial({ color: boss ? 0xff6b8a : 0x9fe8ff, transparent: true, opacity: 0.45 })); r.position.set(x, 0.04, z); g.add(r); rotors.push(r); }
   const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff2a3a })); eye.position.set(0, -0.03, 0.18); g.add(eye);
@@ -486,7 +516,8 @@ function shootDrones(o, dir, dmg) {
   for (const d of drones) {
     const c = d.g.position.clone().sub(o), t = c.dot(dir);
     if (t < 0.3 || t > bt) continue;
-    if (c.addScaledVector(dir, -t).lengthSq() <= d.r * d.r) { best = d; bt = t; }
+    const tol = d.r + t * 0.035; // the drone's size plus ~2 degrees of aim assist
+    if (c.addScaledVector(dir, -t).lengthSq() <= tol * tol) { best = d; bt = t; }
   }
   if (!best) return 14;
   best.hp -= dmg; best.flashUntil = performance.now() / 1000 + 0.1; hitMarker(dmg);
@@ -534,12 +565,12 @@ $('mSolo').addEventListener('click', () => {
 
 // ================================================================== loop
 function resize() {
-  renderer.setSize(innerWidth, innerHeight, false);
+  renderer.setSize(innerWidth, innerHeight); // also sets the CSS size, so the 3D layer lines up with the screen
   camera.aspect = innerWidth / innerHeight;
   camera.fov = innerHeight > innerWidth ? 64 : 42; // roughly a phone's back camera
   camera.updateProjectionMatrix();
   const portrait = innerHeight > innerWidth;
-  GUNPOS.set(portrait ? 0.075 : 0.15, portrait ? -0.17 : -0.13, -0.36);
+  GUNPOS.set(portrait ? 0.055 : 0.13, portrait ? -0.115 : -0.1, portrait ? -0.3 : -0.27);
 }
 addEventListener('resize', resize); resize();
 let lastT = performance.now();
@@ -573,9 +604,9 @@ renderer.setAnimationLoop(() => {
   const rlk = rl ? Math.sin((1 - (reloadEnd[weapon] - now) / (w.reloadMs / 1000)) * Math.PI) : 0;
   const sway = Math.sin(now * 1.6) * 0.004;
   gun.position.set(GUNPOS.x + sway, GUNPOS.y - 0.07 * rlk - 0.12 * swapT + Math.cos(now * 1.3) * 0.003, GUNPOS.z + (weapon === 'rail' ? 0.05 : 0.03) * recoil);
-  gun.rotation.set((weapon === 'rail' ? 0.22 : 0.1) * recoil - 0.5 * rlk, 0.06, 0.25 * rlk);
+  gun.rotation.set(0.03 + (weapon === 'rail' ? 0.22 : 0.1) * recoil - 0.5 * rlk, 0.07, 0.25 * rlk);
   gun.visible = alive;
-  flashM.visible = now < flashUntil;
+  flashM.visible = now < flashUntil; flashL.intensity = now < flashUntil ? 2.5 : 0; if (flashM.visible) flashM.rotation.z = Math.random() * 6;
   for (let i = tracers.length - 1; i >= 0; i--) { const t = tracers[i], age = now - t.born; t.m.material.opacity = 1 - age / 0.16; if (age > 0.16) { scene.remove(t.m); t.m.geometry.dispose(); t.m.material.dispose(); tracers.splice(i, 1); } }
   for (let i = sparks.length - 1; i >= 0; i--) { const p = sparks[i], age = now - p.born; p.v.y -= 9.8 * dt; p.m.position.addScaledVector(p.v, dt); p.m.material.opacity = Math.max(0, 1 - age / 0.8); if (age > 0.8) { scene.remove(p.m); sparks.splice(i, 1); } }
   hitT = Math.max(0, hitT - dt * 4); $('hit').style.opacity = hitT;
