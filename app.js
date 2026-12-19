@@ -186,6 +186,7 @@ function sendPose() {
   if (!welcomed) return;
   const m = { type: 'pose' }, h = heading();
   if (h !== null) m.h = Math.round(h * 10) / 10;
+  if (sensorQ(tq)) { fwdV.set(0, 0, -1).applyQuaternion(tq); m.p = Math.round(Math.asin(Math.max(-1, Math.min(1, fwdV.y))) / D2R); } // tilt: is the phone held up?
   if (geo.fix) { m.lat = geo.fix.lat; m.lon = geo.fix.lon; m.acc = geo.fix.acc; }
   up(m);
 }
@@ -197,6 +198,18 @@ const colorOf = (id) => {
   return FFA_C[st.players.indexOf(p) % FFA_C.length];
 };
 const nameOf = (id) => (names[id] || 'Player');
+// why a shot did no damage (sent by the host), shown under the score for a moment
+let missMsg = '', missUntil = 0;
+function missText(w) {
+  const [k, n, v] = String(w).split(':');
+  if (k === 'nobody') return 'No body in the crosshair';
+  if (k === 'protect') return 'Target just respawned (shielded)';
+  if (k === 'none') return 'No other players in the match';
+  if (k === 'away') return `${n} is turned away from you (${v}°): no damage`;
+  if (k === 'gps') return `GPS says ${n} is ${v}° away from your aim`;
+  if (k === 'far') return `${n} is ${v} m away`;
+  return '';
+}
 
 function onDown(m, local) {
   if (!local && isHost && m.h_ === hostTag) return;
@@ -210,7 +223,10 @@ function onDown(m, local) {
     case 'sig': if (typeof m.id === 'string' && Array.isArray(m.s)) { loadEmbedder(); try { sigs[m.id] = m.s.map(decSig); selfCache[m.id] = selfSim(sigs[m.id]); } catch (e) {} } break;
     case 'state': onState(m); break;
     case 'feed': feed(esc(m.text)); break;
-    case 'shot': if (m.by !== myId && phase === 'play') sfx.far(); break;
+    case 'shot':
+      if (m.by !== myId && phase === 'play') sfx.far();
+      if (m.by === myId && !m.hit && m.why) { missMsg = missText(m.why); missUntil = performance.now() + 1500; }
+      break;
     case 'hit':
       if (m.target === myId) { hp = m.hp; hudHp(); hurt(); }
       if (m.by === myId) hitMarker(m.dmg);
@@ -406,7 +422,7 @@ addEventListener('pointerup', () => { if (drag && !drag.moved) { pulled(); relea
 const det = { ready: false, loading: false, last: 0, at: 0, boxes: [], engine: '' };
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const fakePerson = params.has('fake'); let fakeOn = false;
-const FRESH = () => (LTV.state.backend === 'wasm' || det.engine === 'MediaPipe' ? 800 : 450); // how long a detection counts
+const FRESH = () => (det.engine === 'MediaPipe' ? 800 : Math.max(450, Math.min(1500, 3 * LTV.state.ms + 150))); // how long a detection counts (slower phones: longer)
 function aiStatus() {
   const s = LTV.state;
   if (s.ready) { det.ready = true; det.engine = s.backend === 'webgpu' ? 'WebGPU' : 'WebAssembly'; }
@@ -469,7 +485,7 @@ function personInCross() {
   if (fakePerson) return fakeOn;
   if (performance.now() - det.at > FRESH()) return false;
   const cx = innerWidth / 2, cy = innerHeight / 2;
-  return det.boxes.some((b) => { const px = (b.x1 - b.x0) * 0.12; return cx >= b.x0 - px && cx <= b.x1 + px && cy >= b.y0 && cy <= b.y1; });
+  return det.boxes.some((b) => { const px = (b.x1 - b.x0) * 0.18, py = (b.y1 - b.y0) * 0.05; return cx >= b.x0 - px && cx <= b.x1 + px && cy >= b.y0 - py && cy <= b.y1 + py; });
 }
 // ---- who is that? Outfit fingerprints (AI embedding + clothing colours) and matching
 const sigs = {};             // player id -> [{e: Float32Array, h: Float32Array}]
@@ -776,6 +792,7 @@ renderer.setAnimationLoop(() => {
     if (!fakePerson && !det.ready) s = det.loading ? 'Loading the target scanner…' : 'Target scanner off';
     else if (anyScans && personInCross() && !tgt) s = 'Not a scanned player: no damage';
     else if (!isHost && st && Date.now() - (st.s - offset) > 5000) s = 'Lost the host…';
+    else if (nowMs < missUntil) s = missMsg;
   }
   $('status').textContent = s;
   drawRadar(now);
