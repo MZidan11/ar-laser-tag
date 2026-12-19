@@ -58,7 +58,7 @@ a{color:var(--pad)}
   <button class="go" id="hostBtn" type="button">Host a new game</button>
   <div class="row"><input type="text" id="room" maxlength="4" placeholder="Room code" autocomplete="off" style="text-transform:uppercase"><button class="alt" id="joinBtn" type="button">Join</button></div>
   <p class="err" id="lobbyErr"></p>
-  <p style="font-size:14px">Before playing, print the <a href="pad.html" target="_blank" rel="noopener">START PAD</a> and lay it flat on the floor (a taped X works too). It marks the spot everyone calibrates from.</p>
+  <p style="font-size:14px">No setup needed. When the game starts, allow <b>precise location</b>, <b>motion</b> and <b>camera/AR</b>: the game uses GPS and the compass to place everyone automatically. Works best outdoors.</p>
   <label style="flex-direction:row;display:flex;align-items:center;gap:10px;font-size:14px"><input type="checkbox" id="preview" style="width:22px;height:22px"> Test without camera (preview mode)</label>
 </div></section>
 
@@ -68,24 +68,19 @@ a{color:var(--pad)}
   <div class="code" id="roomShow">----</div>
   <p class="mode" id="netNote">Connecting…</p>
   <div id="setupAR">
-    <h2>Calibrate (Android AR)</h2>
+    <h2>Ready</h2>
     <ol>
-      <li>Put a second mark, <b>marker B</b> (a taped X), on the floor about <b>3 m in front of the START PAD</b>, in the direction of its arrow. Do this once; everyone uses the same two marks.</li>
-      <li>Tap <b>START AR</b> and sweep the phone slowly over the floor until a yellow ring appears.</li>
-      <li>Put the ring on the <b>centre of the pad</b> and tap the screen. Then put it on <b>marker B</b> and tap again.</li>
+      <li>Tap <b>START</b>.</li>
+      <li>When the phone asks, allow <b>precise location</b>, <b>motion &amp; orientation</b> and <b>camera / AR</b>.</li>
+      <li>Hold the phone up and look around for a few seconds while it locates you. Then play.</li>
     </ol>
-    <p style="font-size:14px">You can do this from anywhere you can see both marks. Tap <b>Re-align</b> in the game to do it again.</p>
+    <p style="font-size:14px">GPS is only accurate to a few metres, so the live camera decides hits on the person in your crosshair. Play outdoors or near large windows for the best GPS.</p>
   </div>
   <div id="setupCam" class="hide">
-    <h2>Your spot (camera mode)</h2>
-    <p>This phone can't track walking, so tell the game where you'll stand, then stay near that spot. Measure from the START PAD, facing its arrow.</p>
-    <div class="slider"><span>In front of the pad</span><b id="fwdV">3 m</b><input type="range" id="fwd" min="-10" max="10" step="0.5" value="3"></div>
-    <div class="slider"><span>To the right of the pad</span><b id="rightV">0 m</b><input type="range" id="right" min="-10" max="10" step="0.5" value="0"></div>
-    <ol>
-      <li>Go to your spot.</li>
-      <li>Face the <b>same direction as the pad's arrow</b>.</li>
-      <li>Tap <b>START</b>. iPhone will ask for camera and motion access: allow both.</li>
-    </ol>
+    <h2>Preview spot</h2>
+    <p>Preview mode has no GPS or camera: pick where you stand on the map, in metres from the host.</p>
+    <div class="slider"><span>North of the host</span><b id="fwdV">3 m</b><input type="range" id="fwd" min="-10" max="10" step="0.5" value="3"></div>
+    <div class="slider"><span>East of the host</span><b id="rightV">0 m</b><input type="range" id="right" min="-10" max="10" step="0.5" value="0"></div>
   </div>
   <button class="go" id="startBtn" type="button" disabled>START AR</button>
   <p class="err" id="setupErr"></p>
@@ -143,7 +138,7 @@ a{color:var(--pad)}
   <div id="cross"><i style="left:38px;top:8px;width:4px;height:20px"></i><i style="left:38px;top:52px;width:4px;height:20px"></i><i style="top:38px;left:8px;height:4px;width:20px"></i><i style="top:38px;left:52px;height:4px;width:20px"></i><i class="d"></i></div>
   <div id="hit"></div>
   <div id="ammo"></div>
-  <div id="tools"><button id="realign" type="button">Re-align</button><button id="hbx" type="button">Hitboxes: on</button></div>
+  <div id="tools"><button id="realign" type="button">Re-locate</button><button id="hbx" type="button">Hitboxes: on</button></div>
   <button id="reload" type="button">RELOAD</button>
   <button id="fire" type="button">FIRE</button>
   <button id="exit" type="button">Exit</button>
