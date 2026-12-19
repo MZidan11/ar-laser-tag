@@ -12,8 +12,7 @@
   const CFG = {
     maxHp: 100, respawnMs: 6000, protectMs: 2500, countdownMs: 3500,
     matchMs: 5 * 60 * 1000, killLimit: { ffa: 10, team: 20 }, maxPlayers: { ffa: 4, team: 6 },
-    aimMaxDeg: 50,   // GPS bearing must be within this of the aim (GPS error is a few metres)
-    maxRangeM: 45, idleKickMs: 15000,
+    idleKickMs: 15000,
   };
 
   const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
@@ -25,29 +24,18 @@
   const okNum = (x) => typeof x === 'number' && isFinite(x);
   const goodGps = (p) => p && okNum(p.lat) && okNum(p.lon) && okNum(p.acc) && p.acc <= 40;
 
-  // Pick who a camera-confirmed shot hit. Returns the target player or null.
+  // Pick who a camera-confirmed shot hit. The camera saw a human body under the crosshair, so the
+  // shot ALWAYS hits someone; GPS and compass only decide which enemy when there are several.
   function chooseTarget(shooter, aimHeading, enemies, cfg) {
     if (!enemies.length) return null;
-    if (enemies.length === 1) {
-      const e = enemies[0];
-      if (goodGps(shooter.gps) && goodGps(e.gps) && bearingDist(shooter.gps, e.gps).dist > cfg.maxRangeM + e.gps.acc + shooter.gps.acc) return null;
-      return e;
-    }
+    if (enemies.length === 1) return enemies[0];
     let best = null, bestScore = Infinity;
-    if (!okNum(aimHeading)) { // shooter has no compass: nearest enemy by GPS, else the first one
-      for (const e of enemies) { const d = goodGps(shooter.gps) && goodGps(e.gps) ? bearingDist(shooter.gps, e.gps).dist : 1e6; if (d < bestScore) { bestScore = d; best = e; } }
-      return best;
-    }
     for (const e of enemies) {
       let score;
-      if (goodGps(shooter.gps) && goodGps(e.gps)) {
-        const bd = bearingDist(shooter.gps, e.gps), slack = shooter.gps.acc + e.gps.acc;
-        if (bd.dist > cfg.maxRangeM + slack) continue;
-        if (bd.dist > slack) { // far enough apart for the bearing to mean something
-          score = Math.abs(wrap180(bd.brg - aimHeading));
-          if (score > cfg.aimMaxDeg) continue;
-        } else score = 30 + facing(e, aimHeading);
-      } else score = 40 + facing(e, aimHeading);
+      const gps = goodGps(shooter.gps) && goodGps(e.gps) ? bearingDist(shooter.gps, e.gps) : null;
+      if (!okNum(aimHeading)) score = gps ? gps.dist : 1e6;                 // no compass: nearest enemy
+      else if (gps && gps.dist > shooter.gps.acc + e.gps.acc) score = Math.abs(wrap180(gps.brg - aimHeading)); // where I aimed
+      else score = 30 + facing(e, aimHeading);                              // too close for GPS: who faces me
       if (score < bestScore) { bestScore = score; best = e; }
     }
     return best;
