@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#07080d">
+<title>AR Laser Tag</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07080d;--ink:#f2f4f8;--dim:#9aa3b5;--red:#ff3b4e;--blue:#3aa8ff;--pad:#ffd23f;--panel:rgba(8,10,16,.74);--f:'Chakra Petch',system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.45 var(--f);touch-action:none;user-select:none;-webkit-user-select:none}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0}
+button:focus-visible,input:focus-visible{outline:3px solid var(--pad);outline-offset:2px}
+.hide{display:none!important}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+canvas{position:fixed;inset:0;display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* screens */
+.screen{position:fixed;inset:0;overflow:auto;touch-action:pan-y;padding:calc(20px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));background:radial-gradient(ellipse at 50% 0%,#2a0d18 0%,var(--bg) 60%)}
+.card{width:min(560px,100%);margin:0 auto;display:grid;gap:14px}
+h1{margin:6px 0 0;font-size:clamp(36px,10vw,54px);line-height:1.05}
+h1 span{color:var(--red)}
+h2{margin:8px 0 0;font-size:22px}
+p{margin:0;color:var(--dim)}
+label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
+input[type=text]{width:100%;font-size:18px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);border-radius:10px;padding:12px 14px;text-transform:none}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tog{min-height:50px;border-radius:10px;background:rgba(255,255,255,.07);border:2px solid transparent;font-size:17px;font-weight:700}
+.tog[aria-pressed=true]{border-color:currentColor;background:rgba(255,255,255,.13)}
+.go{min-height:56px;border-radius:12px;background:var(--red);font-size:20px;font-weight:700;box-shadow:0 0 28px rgba(255,59,78,.4)}
+.alt{min-height:52px;border-radius:12px;background:rgba(255,255,255,.1);font-size:18px;font-weight:700}
+.go:disabled,.alt:disabled{opacity:.45}
+.note{font-size:14px;background:rgba(255,255,255,.06);border-left:3px solid var(--pad);padding:10px 12px;border-radius:6px;color:var(--ink)}
+ol{margin:0;padding-left:22px;color:var(--ink)}ol li{margin:6px 0}
+.mode{font-size:14px;color:var(--pad)}
+.err{color:#ff8a95;font-size:14px;min-height:1.2em}
+a{color:var(--pad)}
+.slider{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center}
+.slider input{grid-column:1/-1;width:100%;accent-color:var(--red);height:32px}
+.code{font-size:44px;font-weight:700;letter-spacing:0;color:var(--pad);text-align:center;line-height:1}
+</style>
+</head>
+<body>
+<video id="cam" class="hide" playsinline muted autoplay></video>
+
+<!-- ============ LOBBY ============ -->
+<section id="lobby" class="screen"><div class="card">
+  <h1>AR Laser <span>Tag</span></h1>
+  <p>Everyone opens this page on their phone, joins the same room, and plays in the real room around you.</p>
+  <p class="mode" id="modeNote">Checking what this phone supports…</p>
+  <label>Your name<input type="text" id="name" maxlength="16" autocomplete="off" placeholder="Name"></label>
+  <div class="row"><button class="tog" id="tRed" style="color:var(--red)" aria-pressed="true" type="button">Red team</button><button class="tog" id="tBlue" style="color:var(--blue)" aria-pressed="false" type="button">Blue team</button></div>
+  <button class="go" id="hostBtn" type="button">Host a new game</button>
+  <div class="row"><input type="text" id="room" maxlength="4" placeholder="Room code" autocomplete="off" style="text-transform:uppercase"><button class="alt" id="joinBtn" type="button">Join</button></div>
+  <p class="err" id="lobbyErr"></p>
+  <p style="font-size:14px">Before playing, print the <a href="pad.html" target="_blank" rel="noopener">START PAD</a> and lay it flat on the floor (a taped X works too). It marks the spot everyone calibrates from.</p>
+  <label style="flex-direction:row;display:flex;align-items:center;gap:10px;font-size:14px"><input type="checkbox" id="preview" style="width:22px;height:22px"> Test without camera (preview mode)</label>
+</div></section>
+
+<!-- ============ SETUP ============ -->
+<section id="setup" class="screen hide"><div class="card">
+  <p>Room code, share it with the other players:</p>
+  <div class="code" id="roomShow">----</div>
+  <p class="mode" id="netNote">Connecting…</p>
+  <div id="setupAR">
+    <h2>Calibrate (Android AR)</h2>
+    <ol>
+      <li>Stand <b>on the START PAD</b>, facing its arrow (the top edge).</li>
+      <li>Hold the phone upright at chest height, camera pointing the way you face.</li>
+      <li>Tap <b>START AR</b> and keep still for 2 seconds while it locks on.</li>
+    </ol>
+  </div>
+  <div id="setupCam" class="hide">
+    <h2>Your spot (camera mode)</h2>
+    <p>This phone can't track walking, so tell the game where you'll stand, then stay near that spot. Measure from the START PAD, facing its arrow.</p>
+    <div class="slider"><span>In front of the pad</span><b id="fwdV">3 m</b><input type="range" id="fwd" min="-10" max="10" step="0.5" value="3"></div>
+    <div class="slider"><span>To the right of the pad</span><b id="rightV">0 m</b><input type="range" id="right" min="-10" max="10" step="0.5" value="0"></div>
+    <ol>
+      <li>Go to your spot.</li>
+      <li>Face the <b>same direction as the pad's arrow</b>.</li>
+      <li>Tap <b>START</b>. iPhone will ask for camera and motion access: allow both.</li>
+    </ol>
+  </div>
+  <button class="go" id="startBtn" type="button" disabled>START AR</button>
+  <p class="err" id="setupErr"></p>
+  <button class="alt" id="backBtn" type="button">Leave room</button>
+</div></section>
+
+<!-- ============ IN-GAME HUD (also the AR overlay) ============ -->
+<style>
+#hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+#hud button{pointer-events:auto}
+#hp{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));display:flex;align-items:center;gap:10px;background:var(--panel);padding:7px 12px;border-radius:10px}
+#hp b{font-size:24px;min-width:42px}
+#hp i{display:block;width:clamp(90px,24vw,220px);height:11px;background:rgba(255,255,255,.15);border-radius:6px;overflow:hidden}
+#hp u{display:block;height:100%;width:100%;background:#3ddc78;transition:width .2s}
+#feed{position:absolute;left:max(14px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 54px);font-size:14px;line-height:1.6;text-shadow:0 1px 3px #000}
+#top{position:absolute;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);text-align:center;width:min(70vw,520px)}
+#team{display:inline-flex;gap:12px;align-items:center;background:var(--panel);padding:5px 14px;border-radius:10px;font-size:22px;font-weight:700}
+#team .r{color:var(--red)}#team .b{color:var(--blue)}#team small{font-size:12px;color:var(--dim);font-weight:500}
+#status{margin-top:6px;font-size:15px;color:var(--pad);text-shadow:0 1px 4px #000}
+#board{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));background:var(--panel);padding:7px 11px;border-radius:10px;font-size:13px;line-height:1.55;min-width:140px}
+#board div{display:flex;justify-content:space-between;gap:10px}
+#board .me{font-weight:700}#board .out{opacity:.45}
+#tools{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:calc(max(18px,env(safe-area-inset-bottom)) + clamp(104px,24vmin,150px));display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+#tools button{background:var(--panel);padding:8px 12px;border-radius:8px;font-size:13px;min-height:40px;border:1px solid rgba(255,255,255,.18)}
+#ammo{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));font-size:clamp(32px,7vmin,56px);font-weight:700;text-shadow:0 2px 6px #000}
+#ammo small{font-size:.5em;color:var(--dim)}
+#fire{position:absolute;right:max(22px,env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));width:clamp(96px,22vmin,140px);aspect-ratio:1;border-radius:50%;background:rgba(255,59,78,.85);font-size:21px;font-weight:700;box-shadow:0 0 28px rgba(255,59,78,.5)}
+#fire.on{transform:scale(.94);background:var(--red)}
+#reload{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:calc(max(14px,env(safe-area-inset-bottom)) + clamp(52px,10vmin,74px));width:clamp(64px,13vmin,80px);aspect-ratio:1;border-radius:50%;background:var(--panel);font-size:12px;border:1px solid rgba(255,255,255,.2)}
+#cross{position:absolute;left:50%;top:50%;width:80px;height:80px;transform:translate(-50%,-50%)}
+#cross i{position:absolute;background:#fff;box-shadow:0 0 3px #000}
+#cross .d{left:37px;top:37px;width:6px;height:6px;border-radius:50%;background:var(--red)}
+#hit{position:absolute;left:50%;top:50%;width:56px;height:56px;transform:translate(-50%,-50%) rotate(45deg);opacity:0}
+#hit::before,#hit::after{content:"";position:absolute;background:#fff}
+#hit::before{left:26px;top:0;width:4px;height:18px;box-shadow:0 38px 0 #fff}
+#hit::after{top:26px;left:0;height:4px;width:18px;box-shadow:38px 0 0 #fff}
+#flash{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(255,0,20,0) 30%,rgba(255,0,20,.8));opacity:0}
+#dead{position:absolute;inset:0;display:grid;place-items:center;text-align:center;background:radial-gradient(circle,rgba(90,0,10,.55),rgba(40,0,6,.85))}
+#dead h1{font-size:clamp(40px,12vmin,90px)}#dead p{color:#ffd0d4;font-size:19px}
+#toast{position:absolute;left:50%;top:40%;transform:translateX(-50%);background:var(--panel);padding:12px 18px;border-radius:12px;font-size:17px;text-align:center;max-width:86vw}
+#exit{position:absolute;left:max(12px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 150px);background:var(--panel);padding:6px 10px;border-radius:8px;font-size:12px;min-height:36px;border:1px solid rgba(255,255,255,.18)}
+@media (max-width:640px){#board{display:none}}
+</style>
+<div id="hud" class="hide">
+  <div id="flash"></div>
+  <div id="hp"><b id="hpN">100</b><i><u id="hpF"></u></i></div>
+  <div id="feed"></div>
+  <div id="top"><div id="team"><span class="r" id="sR">0</span><small id="roomTag"></small><span class="b" id="sB">0</span></div><div id="status"></div></div>
+  <div id="board"></div>
+  <div id="cross"><i style="left:38px;top:8px;width:4px;height:20px"></i><i style="left:38px;top:52px;width:4px;height:20px"></i><i style="top:38px;left:8px;height:4px;width:20px"></i><i style="top:38px;left:52px;height:4px;width:20px"></i><i class="d"></i></div>
+  <div id="hit"></div>
+  <div id="ammo"></div>
+  <div id="tools"><button id="realign" type="button">Re-align</button><button id="hbx" type="button">Hitboxes: on</button></div>
+  <button id="reload" type="button">RELOAD</button>
+  <button id="fire" type="button">FIRE</button>
+  <button id="exit" type="button">Exit</button>
+  <div id="dead" class="hide"><div><h1>ELIMINATED</h1><p id="deadBy"></p><p id="deadT"></p></div></div>
+  <div id="toast" class="hide"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
+<script src="game.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
