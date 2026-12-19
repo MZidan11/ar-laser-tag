@@ -69,10 +69,11 @@ a{color:var(--pad)}
   <div id="setupAR">
     <h2>Calibrate (Android AR)</h2>
     <ol>
-      <li>Stand <b>on the START PAD</b>, facing its arrow (the top edge).</li>
-      <li>Hold the phone upright at chest height, camera pointing the way you face.</li>
-      <li>Tap <b>START AR</b> and keep still for 2 seconds while it locks on.</li>
+      <li>Put a second mark, <b>marker B</b> (a taped X), on the floor about <b>3 m in front of the START PAD</b>, in the direction of its arrow. Do this once; everyone uses the same two marks.</li>
+      <li>Tap <b>START AR</b> and sweep the phone slowly over the floor until a yellow ring appears.</li>
+      <li>Put the ring on the <b>centre of the pad</b> and tap the screen. Then put it on <b>marker B</b> and tap again.</li>
     </ol>
+    <p style="font-size:14px">You can do this from anywhere you can see both marks. Tap <b>Re-align</b> in the game to do it again.</p>
   </div>
   <div id="setupCam" class="hide">
     <h2>Your spot (camera mode)</h2>
@@ -123,6 +124,10 @@ a{color:var(--pad)}
 #flash{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(255,0,20,0) 30%,rgba(255,0,20,.8));opacity:0}
 #dead{position:absolute;inset:0;display:grid;place-items:center;text-align:center;background:radial-gradient(circle,rgba(90,0,10,.55),rgba(40,0,6,.85))}
 #dead h1{font-size:clamp(40px,12vmin,90px)}#dead p{color:#ffd0d4;font-size:19px}
+#boxes{position:absolute;inset:0;overflow:hidden}
+.bx{position:absolute;border:2px solid currentColor;border-radius:10px;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.bx b{position:absolute;left:-2px;bottom:100%;margin-bottom:4px;background:rgba(8,10,16,.8);color:#fff;border-left:4px solid currentColor;font-size:13px;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.bx.lock{border-width:4px;box-shadow:0 0 18px currentColor}
 #toast{position:absolute;left:50%;top:40%;transform:translateX(-50%);background:var(--panel);padding:12px 18px;border-radius:12px;font-size:17px;text-align:center;max-width:86vw}
 #exit{position:absolute;left:max(12px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 150px);background:var(--panel);padding:6px 10px;border-radius:8px;font-size:12px;min-height:36px;border:1px solid rgba(255,255,255,.18)}
 @media (max-width:640px){#board{display:none}}
@@ -133,6 +138,7 @@ a{color:var(--pad)}
   <div id="feed"></div>
   <div id="top"><div id="team"><span class="r" id="sR">0</span><small id="roomTag"></small><span class="b" id="sB">0</span></div><div id="status"></div></div>
   <div id="board"></div>
+  <div id="boxes"></div>
   <div id="cross"><i style="left:38px;top:8px;width:4px;height:20px"></i><i style="left:38px;top:52px;width:4px;height:20px"></i><i style="top:38px;left:8px;height:4px;width:20px"></i><i style="top:38px;left:52px;height:4px;width:20px"></i><i class="d"></i></div>
   <div id="hit"></div>
   <div id="ammo"></div>
