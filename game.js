@@ -1,7 +1,7 @@
 // AR Laser Tag v4 – match rules. Runs on the HOST phone only.
-// Before the match every player's outfit is scanned. In the match the shooter's camera recognises
-// WHO is under the crosshair (by outfit) and names them in the shot; only that player can be hit.
-// A body that matches nobody (a bystander) never causes damage. No calibration of any kind.
+// A hit needs BOTH phones to agree: the shooter's camera sees a body under the crosshair, and the
+// receiver is where the shooter aimed (GPS bearing, outdoors) or is facing the shooter (compass,
+// indoors). Optional outfit scans let the shooter's camera name the player directly.
 (function (root) {
   'use strict';
 
@@ -23,6 +23,28 @@
   }
   const okNum = (x) => typeof x === 'number' && isFinite(x);
   const goodGps = (p) => p && okNum(p.lat) && okNum(p.lon) && okNum(p.acc) && p.acc <= 40;
+
+  // Who did a shot hit? Uses the shooter's aim and each receiver's own position and facing.
+  function pickByAim(shooter, aim, enemies) {
+    let best = null, bestScore = Infinity;
+    for (const e of enemies) {
+      let score;
+      const gps = goodGps(shooter.gps) && goodGps(e.gps) ? bearingDist(shooter.gps, e.gps) : null;
+      const slack = gps ? shooter.gps.acc + e.gps.acc : 0;
+      if (gps && gps.dist > 60 + slack) continue;                              // far too far away
+      if (gps && okNum(aim) && gps.dist > slack + 3) {                         // GPS can tell the direction
+        const off = Math.abs(wrap180(gps.brg - aim));
+        if (off > 45) continue;                                                 // not where the shooter aimed
+        score = off;
+      } else if (okNum(aim) && okNum(e.heading)) {                             // indoors / too close: receiver must face the shooter
+        const f = Math.abs(wrap180(e.heading - (aim + 180)));
+        if (f > 80) continue;                                                   // turned away or hiding
+        score = 50 + f;
+      } else score = 200;                                                       // no sensors on either phone
+      if (score < bestScore) { bestScore = score; best = e; }
+    }
+    return best;
+  }
 
 
   class Game {
@@ -96,8 +118,12 @@
       if (now - (p.lastFire[m.w] || 0) < w.everyMs * 0.7) return;
       p.lastFire[m.w] = now;
       if (p.protectUntil > now) p.protectUntil = now; // shooting ends your spawn protection
-      // The shooter's camera recognised this player under the crosshair. Only a living enemy can be hit.
-      let t = typeof m.target === 'string' ? this.players.get(m.target) : null;
+      let t = null;
+      if (typeof m.target === 'string' && m.target) t = this.players.get(m.target) || null;   // recognised by an outfit scan
+      else if (m.person === true) {                                                               // a body under the crosshair
+        const enemies = [...this.players.values()].filter((e) => e !== p && e.alive && e.protectUntil <= now && now - e.seen < 5000 && !(this.mode === 'team' && e.team === p.team));
+        t = pickByAim(p, okNum(m.h) ? m.h : null, enemies);
+      }
       if (t && (t === p || !t.alive || t.protectUntil > now || (this.mode === 'team' && t.team === p.team))) t = null;
       this.out({ type: 'shot', by: p.id, w: m.w, hit: t ? t.id : '' });
       if (!t) return;
@@ -138,6 +164,6 @@
     }
   }
 
-  root.LT = { CFG, WEAPONS, Game, bearingDist, wrap180 };
+  root.LT = { CFG, WEAPONS, Game, pickByAim, bearingDist, wrap180 };
   if (typeof module !== 'undefined') module.exports = root.LT;
 })(typeof window !== 'undefined' ? window : globalThis);
